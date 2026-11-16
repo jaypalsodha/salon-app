@@ -1,0 +1,35 @@
+import { Tabs } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { font } from '../../lib/theme';
+
+export default function TabLayout() {
+  const insets = useSafeAreaInsets();
+  return (
+    <Tabs
+      screenOptions={{
+        headerShown: false,
+        tabBarActiveTintColor: '#1E2C26',
+        tabBarInactiveTintColor: '#8A837A',
+        tabBarStyle: {
+          backgroundColor: '#F7F1E8',
+          borderTopColor: '#E4D8C8',
+          height: 64 + insets.bottom,
+          paddingTop: 4,
+          paddingBottom: insets.bottom,
+        },
+        tabBarLabelStyle: {
+          fontSize: 12,
+          lineHeight: 16,
+          height: 16,
+          flexShrink: 0,
+          fontFamily: font.medium,
+        },
+        tabBarItemStyle: { flex: 1 },
+      }}
+    >
+      <Tabs.Screen name="index" options={{ title: 'Discover', tabBarIcon: ({ color }) => <Ionicons name="cut-outline" size={24} color={typeof color === 'string' ? color : '#1E2C26'} /> }} />
+      <Tabs.Screen name="bookings" options={{ title: 'Bookings', tabBarIcon: ({ color }) => <Ionicons name="calendar" size={24} color={typeof color === 'string' ? color : '#1E2C26'} /> }} />
+    </Tabs>
+  );
+}
