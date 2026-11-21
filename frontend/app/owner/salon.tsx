@@ -1,4 +1,4 @@
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Image } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, ActivityIndicator, Image, KeyboardAvoidingView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -9,17 +9,50 @@ import * as Location from 'expo-location';
 import { api, bearer } from '../../lib/api';
 import { clearSecret } from '../../lib/session';
 import { font } from '../../lib/theme';
+import { istDateString } from '../../lib/time';
 import { Banner } from '../../components/Banner';
 import { DAY_LABEL, DayHours, weekFrom } from '../../lib/hours';
+import { OwnerDateTimeField } from '../../components/OwnerDateTimeField';
+import { ScreenHeader } from '../../components/ScreenHeader';
 
 const CATEGORIES = ['Haircut', 'Beard', 'Color', 'Styling', 'Spa'];
 const DURATIONS = ['20', '30', '60', '90'];
 
 type ServiceDraft = { id: string; name: string; category: string; price: string; duration: string };
-type PersonDraft = { id: string; name: string };
+type StaffLeave = { id: string; start_date: string; end_date: string };
+type PersonDraft = { id: string; name: string; leaves: StaffLeave[] };
+type SettingsTab = 'salon' | 'hours' | 'prices' | 'team';
+
+const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
+  { id: 'salon', label: 'Salon' },
+  { id: 'hours', label: 'Hours' },
+  { id: 'prices', label: 'Prices' },
+  { id: 'team', label: 'Team' },
+];
 
 function personId() {
   return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+}
+
+function leaveDateLabel(value: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'Asia/Kolkata',
+  }).format(new Date(`${value}T12:00:00+05:30`));
+}
+
+function clockLabel(value: string) {
+  const [hour, minute] = value.split(':').map(Number);
+  return `${hour % 12 || 12}:${String(minute).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
+}
+
+function openHoursMatch(days: DayHours[]) {
+  const openDays = days.filter((day) => !day.closed);
+  return openDays.length < 2 || openDays.every((day) => (
+    day.open_time === openDays[0].open_time && day.close_time === openDays[0].close_time
+  ));
 }
 
 const emptyService = (): ServiceDraft => ({ id: '', name: '', category: 'Haircut', price: '', duration: '30' });
@@ -28,27 +61,57 @@ export default function SalonEditor() {
   const router = useRouter();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [tab, setTab] = useState<SettingsTab>('salon');
   const [salonName, setSalonName] = useState('');
   const [tagline, setTagline] = useState('');
   const [address, setAddress] = useState('');
   const [area, setArea] = useState('');
   const [chairs, setChairs] = useState('3');
   const [week, setWeek] = useState<DayHours[]>(weekFrom());
-  const [coords, setCoords] = useState({ lat: 12.9716, lng: 77.5946 });
+  const [sameHours, setSameHours] = useState(true);
+  const [coords, setCoords] = useState({ lat: 23.185, lng: 72.618 });
   const [photoUrl, setPhotoUrl] = useState('');
   const [services, setServices] = useState<ServiceDraft[]>([emptyService()]);
   const [people, setPeople] = useState<PersonDraft[]>([]);
   const [personDraft, setPersonDraft] = useState('');
   const [addingPerson, setAddingPerson] = useState(false);
+  const [leaveFor, setLeaveFor] = useState<string | null>(null);
+  const [leaveStart, setLeaveStart] = useState('');
+  const [leaveEnd, setLeaveEnd] = useState('');
+  const [leaveBusy, setLeaveBusy] = useState(false);
   const [hasSalon, setHasSalon] = useState(false);
+  const [reviewStatus, setReviewStatus] = useState('');
+  const [reviewNote, setReviewNote] = useState('');
   useScreenHeader({ headerShown: false, title: 'Salon settings', headerTitle: 'Salon settings' });
   const goBack = () => {
     if (router.canGoBack()) router.back();
-    else router.replace('/owner/dashboard');
+    else router.replace('/owner/desk');
   };
   const chairCount = Math.max(1, Number(chairs) || 1);
+  const firstOpenDay = week.find((day) => !day.closed);
+  const openDays = week.filter((day) => !day.closed);
+  const serviceCount = services.filter((service) => service.name.trim()).length;
+  const leaveCount = people.reduce((count, person) => count + person.leaves.length, 0);
+  const hoursHint = firstOpenDay
+    ? `${openDays.length} open · ${sameHours ? `${clockLabel(firstOpenDay.open_time)}–${clockLabel(firstOpenDay.close_time)}` : 'mixed'}`
+    : 'Set open days';
+  const pricesHint = serviceCount ? `${serviceCount}` : 'Add';
+  const teamHint = people.length ? `${people.length}` : 'Solo';
+
+  const openTab = (next: SettingsTab) => {
+    setTab(next);
+    setError('');
+    setConfirmClose(false);
+    if (next !== 'team') {
+      setAddingPerson(false);
+      setLeaveFor(null);
+      setLeaveStart('');
+      setLeaveEnd('');
+    }
+  };
 
   const load = useCallback(async () => {
     const { token, headers } = await bearer('owner_token');
@@ -69,13 +132,17 @@ export default function SalonEditor() {
     const salon = me.data?.salon;
     if (salon?.name) {
       setHasSalon(true);
+      setReviewStatus(salon.review_status || '');
+      setReviewNote(salon.review_note || '');
       setSalonName(salon.name || '');
       setTagline(salon.tagline || '');
       setAddress(salon.address || '');
       setArea(salon.area || '');
       setChairs(String(salon.chairs || 1));
-      setWeek(weekFrom(salon.open_time || '10:00', salon.close_time || '20:00', salon.hours));
-      setCoords({ lat: Number(salon.lat) || 12.9716, lng: Number(salon.lng) || 77.5946 });
+      const hours = weekFrom(salon.open_time || '10:00', salon.close_time || '20:00', salon.hours);
+      setWeek(hours);
+      setSameHours(openHoursMatch(hours));
+      setCoords({ lat: Number(salon.lat) || 23.185, lng: Number(salon.lng) || 72.618 });
       setPhotoUrl(salon.photo_url || '');
       const drafts = Array.isArray(salon.services) && salon.services.length
         ? salon.services.map((service: any) => ({
@@ -90,7 +157,19 @@ export default function SalonEditor() {
       const team = Array.isArray(salon.staff)
         ? salon.staff
           .filter((person: any) => person && person.id && person.name)
-          .map((person: any) => ({ id: String(person.id), name: String(person.name) }))
+          .map((person: any) => ({
+            id: String(person.id),
+            name: String(person.name),
+            leaves: Array.isArray(person.leaves)
+              ? person.leaves
+                .filter((leave: any) => leave && leave.id && leave.start_date && leave.end_date)
+                .map((leave: any) => ({
+                  id: String(leave.id),
+                  start_date: String(leave.start_date),
+                  end_date: String(leave.end_date),
+                }))
+              : [],
+          }))
         : [];
       setPeople(team);
     }
@@ -114,14 +193,56 @@ export default function SalonEditor() {
     setServices((current) => current.map((service, item) => item === index ? { ...service, ...patch } : service));
   };
 
+  const updateDayTime = (dayKey: DayHours['day'], field: 'open_time' | 'close_time', value: string) => {
+    setWeek((current) => current.map((row) => (
+      !row.closed && (sameHours || row.day === dayKey) ? { ...row, [field]: value } : row
+    )));
+  };
+
+  const toggleSameHours = () => {
+    const enabled = !sameHours;
+    if (enabled) {
+      setWeek((current) => {
+        const firstOpenDay = current.find((day) => !day.closed);
+        return current.map((day) => (
+          !day.closed && firstOpenDay
+            ? { ...day, open_time: firstOpenDay.open_time, close_time: firstOpenDay.close_time }
+            : day
+        ));
+      });
+    }
+    setSameHours(enabled);
+  };
+
+  const toggleDayClosed = (dayKey: DayHours['day']) => {
+    setWeek((current) => {
+      const firstOpenDay = current.find((day) => !day.closed);
+      return current.map((day) => {
+        if (day.day !== dayKey) return day;
+        if (day.closed && sameHours && firstOpenDay) {
+          return {
+            ...day,
+            closed: false,
+            open_time: firstOpenDay.open_time,
+            close_time: firstOpenDay.close_time,
+          };
+        }
+        return { ...day, closed: !day.closed };
+      });
+    });
+  };
+
   const persistTeam = async (team: PersonDraft[]) => {
     const { headers } = await bearer('owner_token');
     const staffRes = await api('/api/owner/staff', {
       method: 'PUT',
       headers,
-      body: JSON.stringify({ staff: team.map((person) => ({ id: person.id, name: person.name })) }),
+      body: JSON.stringify({ staff: team }),
     });
-    if (!staffRes.ok) setError(staffRes.error);
+    if (!staffRes.ok) {
+      setError(staffRes.error);
+      setNotice('');
+    }
     return staffRes.ok;
   };
 
@@ -129,35 +250,90 @@ export default function SalonEditor() {
     const name = personDraft.trim().replace(/\s+/g, ' ');
     if (name.length < 2) {
       setError('Enter the person\'s name');
+      setNotice('');
       return;
     }
     if (people.some((person) => person.name.toLowerCase() === name.toLowerCase())) {
       setError('That name is already on the team');
+      setNotice('');
       return;
     }
     if (people.length >= 8) {
       setError('A salon can list up to 8 people');
+      setNotice('');
       return;
     }
-    const next = [...people, { id: personId(), name }];
+    const next = [...people, { id: personId(), name, leaves: [] }];
     setError('');
     setPeople(next);
     setPersonDraft('');
     setAddingPerson(false);
-    await persistTeam(next);
+    if (await persistTeam(next)) setNotice('Team updated');
+  };
+
+  const addLeave = async (person: PersonDraft) => {
+    const start = leaveStart.trim();
+    const end = leaveEnd.trim();
+    const validDate = (value: string) => {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+      const [year, month, day] = value.split('-').map(Number);
+      const parsed = new Date(Date.UTC(year, month - 1, day));
+      return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
+    };
+    if (!validDate(start) || !validDate(end)) {
+      setError('Enter leave dates using YYYY-MM-DD format');
+      return;
+    }
+    if (end < start) {
+      setError('The leave end date must be on or after the start date');
+      return;
+    }
+    if (person.leaves.some((leave) => start <= leave.end_date && end >= leave.start_date)) {
+      setError('This leave overlaps another leave period for this team member');
+      return;
+    }
+    const next = people.map((item) => item.id === person.id
+      ? { ...item, leaves: [...item.leaves, { id: personId(), start_date: start, end_date: end }] }
+      : item);
+    setLeaveBusy(true);
+    const saved = await persistTeam(next);
+    setLeaveBusy(false);
+    if (saved) {
+      setPeople(next);
+      setLeaveFor(null);
+      setLeaveStart('');
+      setLeaveEnd('');
+      setError('');
+      setNotice('Leave saved');
+    }
+  };
+
+  const removeLeave = async (personIdToUpdate: string, leaveId: string) => {
+    const next = people.map((person) => person.id === personIdToUpdate
+      ? { ...person, leaves: person.leaves.filter((leave) => leave.id !== leaveId) }
+      : person);
+    setLeaveBusy(true);
+    const saved = await persistTeam(next);
+    setLeaveBusy(false);
+    if (saved) {
+      setPeople(next);
+      setError('');
+      setNotice('Leave removed');
+    }
   };
 
   const removePerson = async (id: string) => {
     const next = people.filter((person) => person.id !== id);
     setPeople(next);
     setError('');
-    await persistTeam(next);
+    if (await persistTeam(next)) setNotice('Team updated');
   };
 
   const save = async () => {
     setError('');
-    if (salonName.trim().length < 2 || tagline.trim().length < 2 || address.trim().length < 4 || area.trim().length < 2) {
-      setError('Add the salon name, tagline, address, and area');
+    setNotice('');
+    if (salonName.trim().length < 2 || address.trim().length < 4 || area.trim().length < 2) {
+      setError('Add the salon name, address, and area');
       return;
     }
     const chairCount = Number(chairs);
@@ -193,7 +369,7 @@ export default function SalonEditor() {
         return;
       }
     }
-    let team = people.map((person) => ({ id: person.id, name: person.name.trim() }));
+    let team = people.map((person) => ({ ...person, name: person.name.trim() }));
     const pending = personDraft.trim().replace(/\s+/g, ' ');
     if (pending) {
       if (pending.length < 2) {
@@ -208,7 +384,7 @@ export default function SalonEditor() {
         setError('A salon can list up to 8 people');
         return;
       }
-      team = [...team, { id: personId(), name: pending }];
+      team = [...team, { id: personId(), name: pending, leaves: [] }];
     }
     if (team.some((person) => person.name.length < 2)) {
       setError('Each person needs a name');
@@ -255,8 +431,16 @@ export default function SalonEditor() {
       setError(staffRes.error);
       return;
     }
-    if (router.canGoBack()) router.back();
-    else router.replace('/owner/dashboard');
+    const wasNew = !hasSalon;
+    setHasSalon(true);
+    setNotice(wasNew ? 'Salon published' : 'Changes saved');
+    // First publish returns to the desk; later edits stay here so the success banner is visible.
+    if (wasNew) {
+      setTimeout(() => {
+        if (router.canGoBack()) router.back();
+        else router.replace('/owner/desk');
+      }, 650);
+    }
   };
 
   const choosePhoto = async () => {
@@ -302,221 +486,432 @@ export default function SalonEditor() {
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
-        <View style={styles.pad}>
-          <TouchableOpacity style={styles.round} onPress={goBack} accessibilityRole="button" accessibilityLabel="Back">
-            <Ionicons name="chevron-back" size={22} color="#1E2C26" />
-          </TouchableOpacity>
-        </View>
+        <ScreenHeader title="Salon settings" onBack={goBack} fallback="/owner/desk" markSize={28} />
         <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" />
       </SafeAreaView>
     );
   }
 
+  const tabHint = tab === 'salon'
+    ? 'Name, place, chairs, and photo'
+    : tab === 'hours'
+      ? hoursHint
+      : tab === 'prices'
+        ? (serviceCount ? `${serviceCount} ${serviceCount === 1 ? 'price' : 'prices'}` : 'Add at least one service')
+        : (people.length ? `${people.length} ${people.length === 1 ? 'stylist' : 'stylists'}${leaveCount ? ` · ${leaveCount} leave` : ''}` : 'Optional · working alone is fine');
+
   return (
     <SafeAreaView style={styles.container}>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 40 }} keyboardShouldPersistTaps="handled">
-        <TouchableOpacity style={styles.round} onPress={goBack} accessibilityRole="button" accessibilityLabel="Back">
-          <Ionicons name="chevron-back" size={22} color="#1E2C26" />
-        </TouchableOpacity>
-        <Text style={styles.title}>Salon settings</Text>
-        <Text style={styles.lede}>Chairs, hours, prices, and the people who serve customers update instantly.</Text>
-        <Banner message={error} />
-        {photoUrl ? <Image source={{ uri: photoUrl }} style={styles.photo} /> : null}
-        <TouchableOpacity style={styles.secondary} onPress={choosePhoto}>
-          <Text style={styles.secondaryText}>{photoUrl ? 'Change photo' : 'Choose a photo'}</Text>
-        </TouchableOpacity>
-        <Text style={styles.field}>Salon name</Text>
-        <TextInput style={styles.input} placeholder="Salon name" placeholderTextColor="#8A837A" value={salonName} onChangeText={setSalonName} />
-        <Text style={styles.field}>Short tagline (optional)</Text>
-        <TextInput style={styles.input} placeholder="Tagline" placeholderTextColor="#8A837A" value={tagline} onChangeText={setTagline} />
-        <Text style={styles.field}>Full address</Text>
-        <TextInput style={styles.input} placeholder="Address" placeholderTextColor="#8A837A" value={address} onChangeText={setAddress} />
-        <Text style={styles.field}>Area</Text>
-        <TextInput style={styles.input} placeholder="Area" placeholderTextColor="#8A837A" value={area} onChangeText={setArea} />
-        <Text style={styles.field}>Location on map</Text>
-        <Text style={styles.hint}>Stand inside your salon and tap below so customers see the right distance.</Text>
-        <TouchableOpacity style={styles.pin} onPress={useMyLocation} accessibilityRole="button">
-          <Ionicons name="checkmark-circle" size={18} color="#1E2C26" />
-          <Text style={styles.pinText}>Location pinned — tap to update</Text>
-        </TouchableOpacity>
-        <Text style={styles.field}>Chairs (customers you can serve at once)</Text>
-        <View style={styles.stepper}>
-          <TouchableOpacity style={styles.step} onPress={() => setChairs(String(Math.max(1, chairCount - 1)))} accessibilityRole="button" accessibilityLabel="Fewer chairs">
-            <Text style={styles.stepMark}>−</Text>
-          </TouchableOpacity>
-          <Text style={styles.stepValue}>{chairCount}</Text>
-          <TouchableOpacity style={styles.step} onPress={() => setChairs(String(Math.min(12, chairCount + 1)))} accessibilityRole="button" accessibilityLabel="More chairs">
-            <Text style={styles.stepMark}>+</Text>
-          </TouchableOpacity>
+      <KeyboardAvoidingView style={styles.editor} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+        <View style={styles.chrome}>
+          <ScreenHeader
+            padded={false}
+            title="Salon settings"
+            subtitle={tabHint}
+            onBack={goBack}
+            fallback="/owner/desk"
+            markSize={28}
+            compact
+          />
+          <View style={styles.tabBar}>
+            {SETTINGS_TABS.map((item) => {
+              const on = tab === item.id;
+              const badge = item.id === 'hours'
+                ? (openDays.length ? String(openDays.length) : '')
+                : item.id === 'prices'
+                  ? pricesHint === 'Add' ? '' : pricesHint
+                  : item.id === 'team'
+                    ? (people.length ? teamHint : '')
+                    : '';
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.tab, on && styles.tabOn]}
+                  onPress={() => openTab(item.id)}
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: on }}
+                >
+                  <Text style={[styles.tabText, on && styles.tabTextOn]}>{item.label}</Text>
+                  {badge ? <Text style={[styles.tabBadge, on && styles.tabBadgeOn]}>{badge}</Text> : null}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
         </View>
-        <Text style={styles.section}>Hours</Text>
-        {week.map((day) => (
-          <View key={day.day} style={styles.dayRow}>
-            <Text style={styles.dayName}>{DAY_LABEL[day.day]}</Text>
-            <TouchableOpacity
-              style={[styles.dayToggle, !day.closed && styles.dayToggleOn]}
-              onPress={() => setWeek((current) => current.map((row) => row.day === day.day ? { ...row, closed: !row.closed } : row))}
-              accessibilityLabel={`${DAY_LABEL[day.day]} hours`}
-            >
-              <Text style={[styles.dayToggleText, !day.closed && styles.dayToggleTextOn]}>{day.closed ? 'Closed' : 'Open'}</Text>
-            </TouchableOpacity>
-            {day.closed ? null : (
-              <>
-                <TextInput
-                  style={styles.timeInput}
-                  value={day.open_time}
-                  onChangeText={(value) => setWeek((current) => current.map((row) => row.day === day.day ? { ...row, open_time: value } : row))}
-                  placeholder="10:00"
-                  placeholderTextColor="#8A837A"
-                  maxLength={5}
-                  autoCorrect={false}
-                />
-                <Text style={styles.dash}>–</Text>
-                <TextInput
-                  style={styles.timeInput}
-                  value={day.close_time}
-                  onChangeText={(value) => setWeek((current) => current.map((row) => row.day === day.day ? { ...row, close_time: value } : row))}
-                  placeholder="20:00"
-                  placeholderTextColor="#8A837A"
-                  maxLength={5}
-                  autoCorrect={false}
-                />
-              </>
-            )}
-          </View>
-        ))}
-        <TouchableOpacity onPress={() => setWeek((current) => current.map((row) => ({ ...current[0], day: row.day })))}>
-          <Text style={styles.link}>Copy Monday to every day</Text>
-        </TouchableOpacity>
-        <Text style={styles.hoursNote}>A closed day takes no new bookings.</Text>
 
-        <Text style={styles.section}>Team (optional)</Text>
-        <Text style={styles.hint}>Add the people who serve customers so each can track the visits they handle.</Text>
-        {people.map((person) => (
-          <View key={person.id} style={styles.personRow}>
-            <Text style={styles.personName}>{person.name}</Text>
-            <TouchableOpacity
-              style={styles.trash}
-              onPress={() => removePerson(person.id)}
-              accessibilityRole="button"
-              accessibilityLabel={`Remove ${person.name}`}
-            >
-              <Ionicons name="trash-outline" size={18} color="#9C4034" />
-            </TouchableOpacity>
-          </View>
-        ))}
-        {addingPerson ? (
-          <>
-            <TextInput
-              style={styles.input}
-              placeholder="Name, for example Riya"
-              placeholderTextColor="#8A837A"
-              value={personDraft}
-              onChangeText={setPersonDraft}
-              autoCorrect={false}
-              autoCapitalize="words"
-            />
-            <TouchableOpacity style={styles.addTeam} onPress={addPerson} accessibilityRole="button">
-              <Ionicons name="person-add-outline" size={18} color="#1E2C26" />
-              <Text style={styles.addTeamText}>Add</Text>
-            </TouchableOpacity>
-          </>
-        ) : (
-          <TouchableOpacity style={styles.addTeam} onPress={() => { setAddingPerson(true); setError(''); }} accessibilityRole="button">
-            <Ionicons name="person-add-outline" size={18} color="#1E2C26" />
-            <Text style={styles.addTeamText}>Add team member</Text>
-          </TouchableOpacity>
-        )}
-
-        <Text style={styles.section}>Services & prices</Text>
-        {services.map((service, index) => {
-          const durations = DURATIONS.includes(service.duration) ? DURATIONS : [service.duration, ...DURATIONS];
-          const categories = CATEGORIES.includes(service.category) ? CATEGORIES : [service.category, ...CATEGORIES];
-          return (
-            <View key={`${service.id || 'new'}-${index}`} style={styles.card}>
-              <View style={styles.serviceHead}>
-                <TextInput style={[styles.input, styles.serviceName]} placeholder="Service name" placeholderTextColor="#8A837A" value={service.name} onChangeText={(value) => updateService(index, { name: value })} />
-                {services.length > 1 ? (
-                  <TouchableOpacity style={styles.trash} onPress={() => setServices(services.filter((_, item) => item !== index))} accessibilityRole="button" accessibilityLabel={`Remove ${service.name || 'service'}`}>
-                    <Ionicons name="trash-outline" size={18} color="#9C4034" />
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              <TextInput style={styles.input} placeholder="Price in ₹" placeholderTextColor="#8A837A" value={service.price} onChangeText={(value) => updateService(index, { price: value.replace(/[^0-9]/g, '') })} keyboardType="number-pad" />
-              <View style={styles.row}>
-                {categories.map((category) => (
-                  <TouchableOpacity key={category} style={[styles.chip, service.category === category && styles.chipOn]} onPress={() => updateService(index, { category })}>
-                    <Text style={[styles.chipText, service.category === category && styles.chipTextOn]}>{category}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-              <View style={styles.row}>
-                {durations.map((duration) => (
-                  <TouchableOpacity key={duration} style={[styles.chip, service.duration === duration && styles.chipOn]} onPress={() => updateService(index, { duration })}>
-                    <Text style={[styles.chipText, service.duration === duration && styles.chipTextOn]}>{duration} min</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+        <ScrollView contentContainerStyle={styles.scrollBody} keyboardShouldPersistTaps="handled">
+          {hasSalon && reviewStatus === 'rejected' ? (
+            <View style={styles.reviewNote}>
+              <Text style={styles.reviewNoteTitle}>Changes requested before listing</Text>
+              <Text style={styles.hint}>{reviewNote || 'Update the details, then save to send the listing back for approval.'}</Text>
             </View>
-          );
-        })}
-        <TouchableOpacity onPress={() => setServices([...services, emptyService()])}><Text style={styles.link}>Add another service</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.btn, busy && styles.disabled]} disabled={busy} onPress={save}>
-          <Text style={styles.btnText}>{busy ? 'Saving…' : hasSalon ? 'Save changes' : 'Publish salon'}</Text>
-        </TouchableOpacity>
+          ) : null}
 
-        <View style={styles.closeBox}>
-          {confirmClose ? (
-            <View>
-              <Text style={styles.closeCopy}>This hides the salon and cancels upcoming visits.</Text>
-              <TouchableOpacity style={[styles.btn, busy && styles.disabled]} disabled={busy} onPress={closeSalon}>
-                <Text style={styles.btnText}>Yes, close the salon</Text>
+          {tab === 'salon' ? (
+            <View style={styles.panel}>
+              <Text style={styles.field}>Salon name</Text>
+              <TextInput style={styles.input} placeholder="Salon name" placeholderTextColor="#8A837A" value={salonName} onChangeText={setSalonName} />
+              <Text style={styles.field}>Short line (optional)</Text>
+              <TextInput style={styles.input} placeholder="For example: Cuts & color" placeholderTextColor="#8A837A" value={tagline} onChangeText={setTagline} />
+              <Text style={styles.field}>Address</Text>
+              <TextInput style={styles.input} placeholder="Full address" placeholderTextColor="#8A837A" value={address} onChangeText={setAddress} />
+              <Text style={styles.field}>Area</Text>
+              <TextInput style={styles.input} placeholder="Area" placeholderTextColor="#8A837A" value={area} onChangeText={setArea} />
+              <Text style={styles.hint}>Stand in the salon and pin the map so customers see the right distance.</Text>
+              <TouchableOpacity style={styles.pin} onPress={useMyLocation} accessibilityRole="button">
+                <Ionicons name="locate-outline" size={18} color="#1E2C26" />
+                <Text style={styles.pinText}>Use my current location</Text>
               </TouchableOpacity>
-              <TouchableOpacity onPress={() => setConfirmClose(false)}><Text style={styles.link}>Keep it</Text></TouchableOpacity>
+              <Text style={styles.field}>Chairs (how many at once)</Text>
+              <View style={styles.stepper}>
+                <TouchableOpacity style={styles.step} onPress={() => setChairs(String(Math.max(1, chairCount - 1)))} accessibilityRole="button" accessibilityLabel="Fewer chairs">
+                  <Text style={styles.stepMark}>−</Text>
+                </TouchableOpacity>
+                <Text style={styles.stepValue}>{chairCount}</Text>
+                <TouchableOpacity style={styles.step} onPress={() => setChairs(String(Math.min(20, chairCount + 1)))} accessibilityRole="button" accessibilityLabel="More chairs">
+                  <Text style={styles.stepMark}>+</Text>
+                </TouchableOpacity>
+              </View>
+              <Text style={styles.field}>Photo (optional)</Text>
+              {photoUrl ? <Image source={{ uri: photoUrl }} style={styles.photo} /> : null}
+              <TouchableOpacity style={styles.secondary} onPress={choosePhoto}>
+                <Text style={styles.secondaryText}>{photoUrl ? 'Change photo' : 'Choose a photo'}</Text>
+              </TouchableOpacity>
+              <View style={styles.closeBox}>
+                {confirmClose ? (
+                  <View>
+                    <Text style={styles.closeCopy}>This hides the salon and cancels upcoming visits.</Text>
+                    <View style={styles.closeActions}>
+                      <TouchableOpacity style={styles.closeKeep} onPress={() => setConfirmClose(false)}>
+                        <Text style={styles.closeKeepText}>Keep it</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity style={[styles.closeConfirm, busy && styles.disabled]} disabled={busy} onPress={closeSalon}>
+                        <Text style={styles.btnText}>{busy ? 'Closing…' : 'Yes, close'}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                ) : (
+                  <TouchableOpacity onPress={() => setConfirmClose(true)}><Text style={styles.danger}>Close salon account</Text></TouchableOpacity>
+                )}
+              </View>
             </View>
-          ) : (
-            <TouchableOpacity onPress={() => setConfirmClose(true)}><Text style={styles.danger}>Close this salon</Text></TouchableOpacity>
-          )}
+          ) : null}
+
+          {tab === 'hours' ? (
+            <View style={styles.panel}>
+              <Text style={styles.hint}>Mark weekly holidays. Customers cannot book those days.</Text>
+              <TouchableOpacity
+                style={[styles.sameHoursToggle, sameHours && styles.sameHoursToggleOn]}
+                onPress={toggleSameHours}
+                accessibilityRole="button"
+                accessibilityState={{ selected: sameHours }}
+              >
+                <Ionicons name={sameHours ? 'checkmark-circle' : 'ellipse-outline'} size={19} color={sameHours ? '#1E2C26' : '#777168'} />
+                <Text style={styles.sameHoursText}>Same hours every open day</Text>
+              </TouchableOpacity>
+              {sameHours && firstOpenDay ? (
+                <View style={styles.dayRow}>
+                  <Text style={styles.dayName}>Open</Text>
+                  <OwnerDateTimeField
+                    mode="time"
+                    value={firstOpenDay.open_time}
+                    onChange={(value) => updateDayTime(firstOpenDay.day, 'open_time', value)}
+                    placeholder="Opening time"
+                    style={styles.timeInput}
+                  />
+                  <Text style={styles.dash}>–</Text>
+                  <OwnerDateTimeField
+                    mode="time"
+                    value={firstOpenDay.close_time}
+                    onChange={(value) => updateDayTime(firstOpenDay.day, 'close_time', value)}
+                    placeholder="Closing time"
+                    style={styles.timeInput}
+                  />
+                </View>
+              ) : null}
+              {week.map((day) => (
+                <View key={day.day} style={styles.dayRow}>
+                  <Text style={styles.dayName}>{DAY_LABEL[day.day]}</Text>
+                  <TouchableOpacity
+                    style={[styles.dayToggle, !day.closed && styles.dayToggleOn]}
+                    onPress={() => toggleDayClosed(day.day)}
+                    accessibilityRole="button"
+                  >
+                    <Text style={[styles.dayToggleText, !day.closed && styles.dayToggleTextOn]}>{day.closed ? 'Holiday' : 'Open'}</Text>
+                  </TouchableOpacity>
+                  {day.closed || sameHours ? null : (
+                    <>
+                      <OwnerDateTimeField
+                        mode="time"
+                        value={day.open_time}
+                        onChange={(value) => updateDayTime(day.day, 'open_time', value)}
+                        placeholder={`${DAY_LABEL[day.day]} opening time`}
+                        style={styles.timeInput}
+                      />
+                      <Text style={styles.dash}>–</Text>
+                      <OwnerDateTimeField
+                        mode="time"
+                        value={day.close_time}
+                        onChange={(value) => updateDayTime(day.day, 'close_time', value)}
+                        placeholder={`${DAY_LABEL[day.day]} closing time`}
+                        style={styles.timeInput}
+                      />
+                    </>
+                  )}
+                </View>
+              ))}
+            </View>
+          ) : null}
+
+          {tab === 'prices' ? (
+            <View style={styles.panel}>
+              {services.map((service, index) => {
+                const durations = DURATIONS.includes(service.duration) ? DURATIONS : [service.duration, ...DURATIONS];
+                const categories = CATEGORIES.includes(service.category) ? CATEGORIES : [service.category, ...CATEGORIES];
+                return (
+                  <View key={`${service.id || 'new'}-${index}`} style={styles.card}>
+                    <View style={styles.serviceHead}>
+                      <TextInput style={[styles.input, styles.serviceName]} placeholder="Service name" placeholderTextColor="#8A837A" value={service.name} onChangeText={(value) => updateService(index, { name: value })} />
+                      {services.length > 1 ? (
+                        <TouchableOpacity style={styles.trash} onPress={() => setServices(services.filter((_, item) => item !== index))} accessibilityRole="button" accessibilityLabel={`Remove ${service.name || 'service'}`}>
+                          <Ionicons name="trash-outline" size={18} color="#9C4034" />
+                        </TouchableOpacity>
+                      ) : null}
+                    </View>
+                    <TextInput style={styles.input} placeholder="Price in ₹" placeholderTextColor="#8A837A" value={service.price} onChangeText={(value) => updateService(index, { price: value.replace(/[^0-9]/g, '') })} keyboardType="number-pad" />
+                    <View style={styles.row}>
+                      {categories.map((category) => (
+                        <TouchableOpacity key={category} style={[styles.chip, service.category === category && styles.chipOn]} onPress={() => updateService(index, { category })}>
+                          <Text style={[styles.chipText, service.category === category && styles.chipTextOn]}>{category}</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    <View style={styles.row}>
+                      {durations.map((duration) => (
+                        <TouchableOpacity key={duration} style={[styles.chip, service.duration === duration && styles.chipOn]} onPress={() => updateService(index, { duration })}>
+                          <Text style={[styles.chipText, service.duration === duration && styles.chipTextOn]}>{duration} min</Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  </View>
+                );
+              })}
+              <TouchableOpacity onPress={() => setServices([...services, emptyService()])}><Text style={styles.link}>Add another service</Text></TouchableOpacity>
+            </View>
+          ) : null}
+
+          {tab === 'team' ? (
+            <View style={styles.panel}>
+              {people.length === 0 && !addingPerson ? (
+                <View style={styles.soloBox}>
+                  <Text style={styles.soloTitle}>Working alone?</Text>
+                  <Text style={styles.hint}>Skip Team. Add stylists only if more than one person serves customers.</Text>
+                </View>
+              ) : (
+                <Text style={styles.hint}>Add stylists and leave days. Booked visits stay; Today flags them.</Text>
+              )}
+              {people.map((person) => (
+                <View key={person.id} style={styles.personCard}>
+                  <View style={styles.personRow}>
+                    <Text style={styles.personName}>{person.name}</Text>
+                    <TouchableOpacity
+                      style={styles.trash}
+                      onPress={() => removePerson(person.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove ${person.name}`}
+                    >
+                      <Ionicons name="trash-outline" size={18} color="#9C4034" />
+                    </TouchableOpacity>
+                  </View>
+                  {person.leaves.map((leave) => (
+                    <View key={leave.id} style={styles.leaveItem}>
+                      <View style={styles.leaveIcon}>
+                        <Ionicons name="calendar-outline" size={16} color="#1E2C26" />
+                      </View>
+                      <Text style={styles.leaveItemText}>{leaveDateLabel(leave.start_date)} – {leaveDateLabel(leave.end_date)}</Text>
+                      <TouchableOpacity
+                        style={styles.removeLeave}
+                        disabled={leaveBusy}
+                        onPress={() => removeLeave(person.id, leave.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Remove leave for ${person.name}`}
+                      >
+                        <Ionicons name="close-circle-outline" size={20} color="#9C4034" />
+                      </TouchableOpacity>
+                    </View>
+                  ))}
+                  {leaveFor === person.id ? (
+                    <View style={styles.leaveForm}>
+                      <Text style={styles.leaveFormTitle}>Days off</Text>
+                      <Text style={styles.leaveHint}>Pick first and last day. Booked visits stay; Today will flag them.</Text>
+                      <View style={styles.leaveDates}>
+                        <View style={styles.leaveDateField}>
+                          <Text style={styles.leaveLabel}>From</Text>
+                          <OwnerDateTimeField
+                            mode="date"
+                            value={leaveStart}
+                            onChange={setLeaveStart}
+                            placeholder="Choose start date"
+                            minimumDate={istDateString(new Date())}
+                            style={[styles.input, styles.leaveInput]}
+                          />
+                        </View>
+                        <View style={styles.leaveDateField}>
+                          <Text style={styles.leaveLabel}>Through</Text>
+                          <OwnerDateTimeField
+                            mode="date"
+                            value={leaveEnd}
+                            onChange={setLeaveEnd}
+                            placeholder="Choose end date"
+                            minimumDate={leaveStart || istDateString(new Date())}
+                            style={[styles.input, styles.leaveInput]}
+                          />
+                        </View>
+                      </View>
+                      <View style={styles.leaveActions}>
+                        <TouchableOpacity
+                          style={styles.leaveCancel}
+                          onPress={() => { setLeaveFor(null); setLeaveStart(''); setLeaveEnd(''); setError(''); }}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.leaveCancelText}>Cancel</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.leaveSave, leaveBusy && styles.disabled]}
+                          disabled={leaveBusy}
+                          onPress={() => addLeave(person)}
+                          accessibilityRole="button"
+                        >
+                          <Text style={styles.leaveSaveText}>{leaveBusy ? 'Saving…' : 'Save leave'}</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.leaveAction}
+                      onPress={() => { setLeaveFor(person.id); setLeaveStart(''); setLeaveEnd(''); setError(''); }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Schedule leave for ${person.name}`}
+                    >
+                      <Ionicons name="calendar-outline" size={16} color="#1E2C26" />
+                      <Text style={styles.leaveActionText}>Schedule leave</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              ))}
+              {addingPerson ? (
+                <>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="Name, for example Riya"
+                    placeholderTextColor="#8A837A"
+                    value={personDraft}
+                    onChangeText={setPersonDraft}
+                    autoCorrect={false}
+                    autoCapitalize="words"
+                  />
+                  <View style={styles.formActions}>
+                    <TouchableOpacity
+                      style={styles.leaveCancel}
+                      onPress={() => { setAddingPerson(false); setPersonDraft(''); setError(''); }}
+                    >
+                      <Text style={styles.leaveCancelText}>Cancel</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity style={styles.leaveSave} onPress={addPerson} accessibilityRole="button">
+                      <Text style={styles.leaveSaveText}>Add</Text>
+                    </TouchableOpacity>
+                  </View>
+                </>
+              ) : (
+                <TouchableOpacity style={styles.addTeam} onPress={() => { setAddingPerson(true); setError(''); }} accessibilityRole="button">
+                  <Ionicons name="person-add-outline" size={18} color="#1E2C26" />
+                  <Text style={styles.addTeamText}>{people.length ? 'Add another stylist' : 'Add a stylist'}</Text>
+                </TouchableOpacity>
+              )}
+            </View>
+          ) : null}
+        </ScrollView>
+
+        <View style={styles.saveFooter}>
+          <Banner message={error} />
+          <Banner message={notice} tone="success" />
+          <TouchableOpacity style={[styles.btn, styles.stickyBtn, busy && styles.disabled]} disabled={busy} onPress={save} accessibilityRole="button">
+            <Text style={styles.btnText}>{busy ? 'Saving…' : hasSalon ? 'Save changes' : 'Publish salon'}</Text>
+          </TouchableOpacity>
         </View>
-      </ScrollView>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  pad: { paddingHorizontal: 20, paddingTop: 8 },
-  round: { width: 40, height: 40, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  title: { fontSize: 32, fontFamily: font.extrabold, color: '#1E2C26', marginTop: 16 },
-  lede: { color: '#5E5952', fontFamily: font.regular, lineHeight: 20, marginTop: 6, marginBottom: 12 },
-  field: { fontFamily: font.semibold, color: '#1E2C26', marginBottom: 8, marginTop: 6 },
+  editor: { flex: 1 },
+  chrome: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#E8E0D3', backgroundColor: '#F7F1E8', gap: 10 },
+  scrollBody: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 28 },
+  panel: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 18, padding: 14 },
+  saveFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 8, backgroundColor: '#F7F1E8', borderTopWidth: 1, borderTopColor: '#E8E0D3' },
+  tabBar: { flexDirection: 'row', gap: 6, backgroundColor: '#EBE3D6', borderRadius: 16, padding: 4 },
+  tab: { flex: 1, minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tabOn: { backgroundColor: '#1E2C26' },
+  tabText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  tabTextOn: { color: '#F7F1E8' },
+  tabBadge: { marginTop: 1, color: '#746E65', fontFamily: font.medium, fontSize: 10 },
+  tabBadgeOn: { color: '#D5E6D8' },
+  field: { fontFamily: font.bold, color: '#1E2C26', marginBottom: 8, marginTop: 8, fontSize: 15 },
   hint: { color: '#5E5952', fontFamily: font.regular, lineHeight: 20, marginBottom: 10 },
-  pin: { minHeight: 52, borderRadius: 16, borderWidth: 1, borderColor: '#E4D8C8', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 14 },
+  soloBox: { backgroundColor: '#F7F4EE', borderRadius: 14, padding: 12, marginBottom: 10 },
+  soloTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 4 },
+  reviewNote: { backgroundColor: '#F4E0C8', borderWidth: 1, borderColor: '#E8CDAE', borderRadius: 18, padding: 14, marginBottom: 14 },
+  reviewNoteTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 5 },
+  pin: { minHeight: 52, borderRadius: 16, borderWidth: 1, borderColor: '#E8E0D3', backgroundColor: '#F7F4EE', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 14 },
   pinText: { color: '#1E2C26', fontFamily: font.semibold },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 8 },
-  step: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EBE3D6', alignItems: 'center', justifyContent: 'center' },
+  step: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#EBE3D6', alignItems: 'center', justifyContent: 'center' },
   stepMark: { fontSize: 22, color: '#1E2C26', fontFamily: font.medium },
   stepValue: { minWidth: 24, textAlign: 'center', fontSize: 20, fontFamily: font.bold, color: '#1E2C26' },
+  sameHoursToggle: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, alignSelf: 'flex-start', paddingHorizontal: 10, borderRadius: 14, backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', marginBottom: 8 },
+  sameHoursToggleOn: { backgroundColor: '#D5E6D8', borderColor: '#B8CFBA' },
+  sameHoursText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
   serviceHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   serviceName: { flex: 1, marginBottom: 10 },
   trash: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
-  personRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', borderRadius: 16, paddingLeft: 16, minHeight: 52, marginBottom: 8 },
+  personCard: { backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 18, padding: 12, marginBottom: 10 },
+  personRow: { flexDirection: 'row', alignItems: 'center', minHeight: 42, paddingLeft: 4 },
   personName: { flex: 1, fontFamily: font.semibold, color: '#1E2C26', fontSize: 16 },
-  addTeam: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 52, borderWidth: 1.5, borderColor: '#E0D4C4', borderRadius: 16, backgroundColor: '#fff', marginBottom: 8 },
+  leaveItem: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 44, backgroundColor: '#FFFEFB', borderRadius: 13, paddingHorizontal: 10, marginTop: 8 },
+  leaveIcon: { width: 28, height: 28, borderRadius: 10, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center' },
+  leaveItemText: { flex: 1, color: '#1E2C26', fontFamily: font.medium, fontSize: 13 },
+  removeLeave: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  leaveAction: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, minHeight: 40, paddingHorizontal: 6, marginTop: 4 },
+  leaveActionText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  leaveForm: { backgroundColor: '#FFFEFB', borderRadius: 15, padding: 12, marginTop: 8 },
+  leaveFormTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  leaveHint: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, lineHeight: 17, marginTop: 4, marginBottom: 8 },
+  leaveDates: { flexDirection: 'row', gap: 8 },
+  leaveDateField: { flex: 1, minWidth: 0 },
+  leaveLabel: { color: '#1E2C26', fontFamily: font.medium, fontSize: 12, marginBottom: 4 },
+  leaveInput: { minHeight: 44, fontSize: 14, paddingHorizontal: 10 },
+  leaveActions: { flexDirection: 'row', gap: 8, marginTop: 2 },
+  formActions: { flexDirection: 'row', gap: 8, marginBottom: 8 },
+  leaveCancel: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E0D4C4', alignItems: 'center', justifyContent: 'center' },
+  leaveCancelText: { color: '#1E2C26', fontFamily: font.semibold },
+  leaveSave: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: '#1E2C26', alignItems: 'center', justifyContent: 'center' },
+  leaveSaveText: { color: '#F7F1E8', fontFamily: font.semibold },
+  addTeam: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 52, borderWidth: 1.5, borderColor: '#E0D4C4', borderRadius: 16, backgroundColor: '#F7F4EE', marginBottom: 8 },
   addTeamText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },
-  photo: { width: '100%', height: 160, borderRadius: 16, marginBottom: 10, backgroundColor: '#D5E6D8' },
-  section: { fontSize: 18, fontFamily: font.semibold, color: '#1E2C26', marginTop: 8, marginBottom: 8 },
-  input: { backgroundColor: '#EBE3D6', borderRadius: 16, paddingHorizontal: 16, minHeight: 52, marginBottom: 10, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  photo: { width: '100%', height: 180, borderRadius: 20, marginBottom: 10, backgroundColor: '#D5E6D8' },
+  input: { backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, paddingHorizontal: 16, minHeight: 52, marginBottom: 10, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  half: { flex: 1, minWidth: 120 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 12, marginBottom: 12 },
+  card: { backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 18, padding: 12, marginBottom: 10 },
   chip: { backgroundColor: '#D5E6D8', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
   chipOn: { backgroundColor: '#1E2C26' },
   chipText: { color: '#1E2C26', fontFamily: font.medium },
   chipTextOn: { color: '#F7F1E8' },
-  btn: { backgroundColor: '#1E2C26', borderRadius: 24, paddingHorizontal: 22, paddingVertical: 14, alignItems: 'center', marginTop: 8 },
+  btn: { backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 52, paddingHorizontal: 22, paddingVertical: 14, alignItems: 'center', justifyContent: 'center', marginTop: 8 },
+  stickyBtn: { marginTop: 0 },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold },
-  secondary: { backgroundColor: '#D5E6D8', borderRadius: 24, padding: 12, alignItems: 'center', marginBottom: 8 },
+  secondary: { backgroundColor: '#D5E6D8', borderRadius: 18, padding: 13, alignItems: 'center', marginBottom: 8 },
   secondaryText: { color: '#1E2C26', fontFamily: font.semibold },
   link: { color: '#1E2C26', fontFamily: font.semibold, marginVertical: 8 },
   dayRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
@@ -525,11 +920,14 @@ const styles = StyleSheet.create({
   dayToggleOn: { backgroundColor: '#1E2C26' },
   dayToggleText: { color: '#1E2C26', fontFamily: font.semibold },
   dayToggleTextOn: { color: '#F7F1E8' },
-  timeInput: { width: 72, backgroundColor: '#fff', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 8, textAlign: 'center', fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  timeInput: { width: 72, backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 8, textAlign: 'center', fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   dash: { color: '#5E5952', fontFamily: font.medium },
-  hoursNote: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8 },
   disabled: { opacity: 0.5 },
-  closeBox: { marginTop: 28, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#E4D8C8' },
-  closeCopy: { color: '#5E5952', fontFamily: font.regular, lineHeight: 20 },
+  closeBox: { marginTop: 20, paddingTop: 16, borderTopWidth: 1, borderTopColor: '#E4D8C8' },
+  closeCopy: { color: '#5E5952', fontFamily: font.regular, lineHeight: 20, marginBottom: 10 },
+  closeActions: { flexDirection: 'row', gap: 10 },
+  closeKeep: { flex: 1, minHeight: 48, borderRadius: 14, backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E0D4C4', alignItems: 'center', justifyContent: 'center' },
+  closeKeepText: { color: '#1E2C26', fontFamily: font.semibold },
+  closeConfirm: { flex: 1.2, minHeight: 48, borderRadius: 14, backgroundColor: '#9C4034', alignItems: 'center', justifyContent: 'center' },
   danger: { color: '#9C4034', fontFamily: font.semibold, marginVertical: 8 },
 });

@@ -11,12 +11,31 @@ router = APIRouter()
 
 
 def payments_enabled() -> bool:
-    return bool(settings.RAZORPAY_KEY_ID and settings.RAZORPAY_KEY_SECRET)
+    return bool(
+        settings.ENABLE_RAZORPAY_PAYMENTS
+        and settings.RAZORPAY_KEY_ID
+        and settings.RAZORPAY_KEY_SECRET
+        and settings.RAZORPAY_WEBHOOK_SECRET
+    )
 
 
 @router.get("/config")
 async def public_config():
-    return {"payments_enabled": payments_enabled()}
+    online = payments_enabled()
+    return {
+        "payments_enabled": online,
+        "payment_promise": "online_available" if online else "pay_at_salon",
+        "booking_reminders_enabled": False,
+        "support_email": str(settings.SUPPORT_EMAIL),
+        "guest_booking_enabled": settings.ALLOW_UNVERIFIED_GUEST_AUTH,
+        "otp_auth_enabled": bool(settings.OTP_AUTH_ENABLED),
+        "salon_signup_enabled": (
+            settings.ALLOW_SALON_SELF_SIGNUP or settings.SALON_INVITES_ENABLED
+        ),
+        "salon_invite_required": (
+            not settings.ALLOW_SALON_SELF_SIGNUP and settings.SALON_INVITES_ENABLED
+        ),
+    }
 
 
 async def create_payment_link(booking: dict) -> tuple[str, str]:

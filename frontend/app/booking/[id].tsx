@@ -6,10 +6,11 @@ import { useCallback, useEffect, useState } from 'react';
 import { useScreenHeader } from '../../lib/screenHeader';
 import { api, bearer } from '../../lib/api';
 import { colors, font } from '../../lib/theme';
-import { formatSlot, formatWhen, nextDays } from '../../lib/time';
+import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../lib/time';
 import { Banner } from '../../components/Banner';
 import { ChipRow } from '../../components/ChipRow';
-import { PageHeader } from '../../components/PageHeader';
+import { LegalFooter } from '../../components/LegalFooter';
+import { ScreenHeader } from '../../components/ScreenHeader';
 
 export default function BookingPass() {
   const router = useRouter();
@@ -24,7 +25,7 @@ export default function BookingPass() {
   const [slots, setSlots] = useState<any[]>([]);
   const [picked, setPicked] = useState<any>(null);
   const [busy, setBusy] = useState(false);
-  const days = nextDays();
+  const days = nextDays(BOOKING_DAYS_AHEAD + 1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -123,7 +124,7 @@ export default function BookingPass() {
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
-        <PageHeader title="Booking" fallback="/bookings" />
+        <ScreenHeader kicker="BOOKING" title="Booking" fallback="/bookings" />
         <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" />
       </SafeAreaView>
     );
@@ -132,7 +133,7 @@ export default function BookingPass() {
   if (!booking) {
     return (
       <SafeAreaView style={styles.container}>
-        <PageHeader title="Booking" fallback="/bookings" />
+        <ScreenHeader kicker="BOOKING" title="Booking" fallback="/bookings" />
         <View style={{ paddingHorizontal: 20 }}><Banner message={error || 'Booking not found'} /></View>
       </SafeAreaView>
     );
@@ -153,7 +154,7 @@ export default function BookingPass() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <PageHeader title="Booking" fallback="/bookings" />
+      <ScreenHeader kicker="BOOKING" title="Booking" fallback="/bookings" />
       <ScrollView contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32 }}>
         <Banner message={error} />
         <Text style={styles.kicker}>{heading}</Text>
@@ -167,12 +168,26 @@ export default function BookingPass() {
           <Text style={styles.ref}>{booking.reference}</Text>
           <Text style={styles.amount}>₹{booking.price_snapshot}</Text>
           <Text style={styles.status}>{String(booking.status).replace('_', ' ')}</Text>
-          <Text style={styles.payNote}>{paymentLabel}</Text>
+          <View style={styles.payBox}>
+            <Text style={styles.payTitle}>{paymentLabel}</Text>
+            {booking.payment_status === 'not_required' ? (
+              <Text style={styles.payNote}>No online payment is required for this visit. Settle the amount at the salon.</Text>
+            ) : booking.payment_status === 'pending' ? (
+              <Text style={styles.payNote}>Finish payment within the hold window to keep this chair reserved.</Text>
+            ) : booking.payment_status === 'refund_due' ? (
+              <Text style={styles.payNote}>A refund is in manual review. Contact support with this booking reference if you need an update.</Text>
+            ) : null}
+          </View>
+          {canChange ? <Text style={styles.meta}>Cancel or reschedule any time before the visit starts from this screen.</Text> : null}
+          <Text style={styles.meta}>Spalon does not send SMS or email reminders yet. Save this booking reference.</Text>
           {booking.rating ? <Text style={styles.meta}>You rated {booking.rating} / 5</Text> : null}
         </View>
 
         <TouchableOpacity style={styles.secondary} onPress={() => router.push('/bookings')}>
           <Text style={styles.secondaryText}>All bookings</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={styles.secondary} onPress={() => router.push('/support')}>
+          <Text style={styles.secondaryText}>Need help with this booking?</Text>
         </TouchableOpacity>
 
         {canChange && booking.status === 'confirmed' ? (
@@ -183,6 +198,7 @@ export default function BookingPass() {
 
         {rescheduling ? (
           <View style={{ marginTop: 12 }}>
+            <Text style={[styles.meta, styles.dateHint]}>Swipe to see dates up to 30 days ahead.</Text>
             <ChipRow inset={false}>
               {days.map((day) => (
                 <TouchableOpacity key={day.date} style={[styles.chip, date === day.date && styles.chipActive]} onPress={() => { setDate(day.date); setPicked(null); }}>
@@ -215,7 +231,10 @@ export default function BookingPass() {
         ) : null}
         {confirmCancel ? (
           <View style={styles.confirm}>
-            <Text style={styles.meta}>Cancel this visit?</Text>
+            <Text style={styles.meta}>Cancel this visit? You can cancel or reschedule any time before the visit starts.</Text>
+            {booking.payment_status === 'paid' ? (
+              <Text style={styles.meta}>Paid cancellations go to manual refund review. A refund is not automatic.</Text>
+            ) : null}
             <TouchableOpacity style={styles.primary} disabled={busy} onPress={cancel}>
               <Text style={styles.primaryText}>Yes, cancel</Text>
             </TouchableOpacity>
@@ -239,6 +258,7 @@ export default function BookingPass() {
             </View>
           </View>
         ) : null}
+        <LegalFooter />
       </ScrollView>
     </SafeAreaView>
   );
@@ -246,20 +266,23 @@ export default function BookingPass() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  kicker: { fontSize: 28, fontFamily: font.extrabold, color: '#1E2C26', marginBottom: 14 },
-  ticket: { backgroundColor: '#fff', borderRadius: 24, padding: 24, alignItems: 'center' },
-  service: { fontSize: 18, fontFamily: font.semibold, color: '#1E2C26', textAlign: 'center' },
-  when: { marginTop: 8, fontFamily: font.bold, fontSize: 20, color: '#1E2C26', textAlign: 'center' },
-  tear: { alignSelf: 'stretch', marginTop: 18, marginBottom: 16, borderTopWidth: 1, borderStyle: 'dashed', borderColor: '#E4D8C8' },
+  kicker: { fontSize: 29, fontFamily: font.extrabold, color: '#1E2C26', marginBottom: 16, letterSpacing: -0.8 },
+  ticket: { backgroundColor: '#FFFEFB', borderRadius: 26, padding: 24, alignItems: 'center', borderWidth: 1, borderColor: '#E8E0D3', shadowColor: '#33291F', shadowOffset: { width: 0, height: 5 }, shadowOpacity: 0.06, shadowRadius: 14, elevation: 2 },
+  service: { fontSize: 19, fontFamily: font.bold, color: '#1E2C26', textAlign: 'center' },
+  when: { marginTop: 8, fontFamily: font.extrabold, fontSize: 21, color: '#1E2C26', textAlign: 'center', letterSpacing: -0.3 },
+  tear: { alignSelf: 'stretch', marginTop: 20, marginBottom: 18, borderTopWidth: 1, borderStyle: 'dashed', borderColor: '#E4D8C8' },
   refLabel: { color: '#5E5952', fontFamily: font.medium, fontSize: 12, letterSpacing: 0.4 },
   ref: { fontSize: 32, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: 2, marginTop: 4 },
   meta: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, textAlign: 'center' },
+  dateHint: { textAlign: 'left', marginBottom: 8 },
   amount: { fontSize: 22, fontFamily: font.bold, marginTop: 10, color: colors.copper },
-  status: { marginTop: 12, backgroundColor: '#D5E6D8', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, overflow: 'hidden', fontFamily: font.medium, color: '#1E2C26', textTransform: 'capitalize' },
-  payNote: { marginTop: 10, color: '#5E5952', fontFamily: font.regular, textAlign: 'center' },
-  primary: { backgroundColor: '#1E2C26', borderRadius: 24, paddingVertical: 12, paddingHorizontal: 18, alignItems: 'center', marginTop: 12 },
+  status: { marginTop: 12, backgroundColor: '#D5E6D8', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, overflow: 'hidden', fontFamily: font.semibold, color: '#1E2C26', textTransform: 'capitalize' },
+  payBox: { marginTop: 12, alignSelf: 'stretch', backgroundColor: '#F4E0C8', borderRadius: 16, paddingHorizontal: 14, paddingVertical: 12 },
+  payTitle: { color: '#1E2C26', fontFamily: font.bold, textAlign: 'center', fontSize: 15 },
+  payNote: { marginTop: 4, color: '#5E5952', fontFamily: font.regular, textAlign: 'center', lineHeight: 19 },
+  primary: { backgroundColor: '#1E2C26', borderRadius: 18, paddingVertical: 14, paddingHorizontal: 18, alignItems: 'center', marginTop: 12 },
   primaryText: { color: '#F7F1E8', fontFamily: font.semibold },
-  secondary: { marginTop: 10, backgroundColor: '#fff', borderRadius: 24, paddingVertical: 14, alignItems: 'center' },
+  secondary: { marginTop: 10, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 18, paddingVertical: 14, alignItems: 'center' },
   secondaryText: { color: '#1E2C26', fontFamily: font.semibold },
   chip: { backgroundColor: '#D5E6D8', paddingHorizontal: 14, height: 36, borderRadius: 18, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
   chipActive: { backgroundColor: '#1E2C26' },
@@ -267,12 +290,12 @@ const styles = StyleSheet.create({
   chipTextActive: { color: '#F7F1E8' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4, marginTop: 8 },
   slotWrap: { width: '25%', padding: 4 },
-  slot: { backgroundColor: '#fff', borderRadius: 12, paddingVertical: 10, alignItems: 'center' },
+  slot: { backgroundColor: '#FFFEFB', borderRadius: 14, paddingVertical: 11, alignItems: 'center', borderWidth: 1, borderColor: '#E8E0D3' },
   slotOn: { backgroundColor: '#D5E6D8', borderWidth: 2, borderColor: '#1E2C26' },
   slotText: { fontFamily: font.medium, color: '#1E2C26' },
   disabled: { opacity: 0.4 },
-  confirm: { marginTop: 16, backgroundColor: '#fff', borderRadius: 16, padding: 16 },
+  confirm: { marginTop: 16, backgroundColor: '#FFFEFB', borderRadius: 20, borderWidth: 1, borderColor: '#E8E0D3', padding: 16 },
   keep: { marginTop: 10, minHeight: 48, borderRadius: 24, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center', paddingVertical: 12 },
   stars: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  star: { flex: 1, backgroundColor: '#F7F1E8', borderRadius: 12, paddingVertical: 10, alignItems: 'center', gap: 2 },
+  star: { flex: 1, backgroundColor: '#F3EADF', borderRadius: 14, paddingVertical: 10, alignItems: 'center', gap: 2 },
 });

@@ -2,7 +2,9 @@ from fastapi import APIRouter, HTTPException, Query
 from app.database import db, parse_object_id
 from app.config import settings
 from datetime import datetime, timedelta
-from app.timeutil import IST, as_utc_naive, current_slot_start, hours_on, is_open_at, opens_label, utcnow, week_hours
+from app.timeutil import IST, as_utc_naive, current_slot_start, hours_on, is_open_at, opens_label, to_ist, utcnow, week_hours
+from app.staffing import available_capacity
+from app.queue_service import live_status_of, public_salon_queue_summary, wait_for_salon
 from math import radians, cos, sin, asin, sqrt
 
 router = APIRouter()
@@ -27,12 +29,12 @@ def rating_of(salon: dict):
 
 async def chairs_free(salon: dict, moment: datetime | None = None):
     moment = moment or utcnow()
-    total = salon.get("chairs", 0)
     if not is_open_at(salon, moment):
         return 0, False
     start = current_slot_start(salon, moment)
     if start is None:
         return 0, False
+    total = available_capacity(salon, to_ist(moment).date())
     counter = await db.slot_counters.find_one({"salon_id": str(salon["_id"]), "start_at": start})
     booked = counter["booked"] if counter else 0
     return max(0, total - booked), True
@@ -60,7 +62,7 @@ def base_fields(salon: dict, free: int, open_now: bool):
 
 
 @router.get("/salons")
-async def list_salons(lat: float = Query(12.9784), lng: float = Query(77.6408), category: str = None):
+async def list_salons(lat: float = Query(23.185), lng: float = Query(72.618), category: str = None):
     query = {"is_active": True}
     if not settings.SHOW_DEMO_SALONS:
         query["is_demo"] = {"$ne": True}
@@ -74,8 +76,19 @@ async def list_salons(lat: float = Query(12.9784), lng: float = Query(77.6408), 
         free, open_now = await chairs_free(salon, now)
         card = base_fields(salon, free, open_now)
         card["distance_km"] = round(haversine(lat, lng, salon["lat"], salon["lng"]), 1)
+        wait = await wait_for_salon(salon)
+        card["wait"] = wait
+        card["live_status"] = (wait or {}).get("live_status") or live_status_of(salon, now)
         results.append(card)
-    results.sort(key=lambda item: item["distance_km"])
+    # Accepting joins first, then nearer, then shorter wait
+    def sort_key(item):
+        wait = item.get("wait") or {}
+        accepting = 0 if wait.get("accept_joins") else 1
+        wait_min = wait.get("wait_min")
+        wait_rank = wait_min if isinstance(wait_min, (int, float)) else 10_000
+        return (accepting, item.get("distance_km") or 0, wait_rank)
+
+    results.sort(key=sort_key)
     return results
 
 
@@ -86,14 +99,25 @@ async def get_salon(salon_id: str):
         raise HTTPException(404, "Salon not found")
     free, open_now = await chairs_free(salon)
     detail = base_fields(salon, free, open_now)
+    wait = await wait_for_salon(salon, force=True)
     detail.update({
         "tagline": salon.get("tagline"),
         "address": salon.get("address"),
         "lat": salon.get("lat"),
         "lng": salon.get("lng"),
         "services": salon.get("services", []),
+        "wait": wait,
+        "live_status": (wait or {}).get("live_status") or live_status_of(salon, utcnow()),
     })
     return detail
+
+
+@router.get("/salons/{salon_id}/queue")
+async def get_salon_queue(salon_id: str):
+    salon = await db.salons.find_one({"_id": parse_object_id(salon_id), "is_active": True})
+    if not salon:
+        raise HTTPException(404, "Salon not found")
+    return await public_salon_queue_summary(salon)
 
 
 @router.get("/salons/{salon_id}/slots")
@@ -113,6 +137,7 @@ async def get_slots(salon_id: str, date: str):
         return []
     open_h, open_m = map(int, window["open_time"].split(":"))
     close_h, close_m = map(int, window["close_time"].split(":"))
+    capacity = available_capacity(salon, target_date)
 
     current = datetime.combine(target_date, datetime.min.time()).replace(tzinfo=IST)
     current = current.replace(hour=open_h, minute=open_m, second=0, microsecond=0)
@@ -122,12 +147,12 @@ async def get_slots(salon_id: str, date: str):
         start_utc = as_utc_naive(current)
         counter = await db.slot_counters.find_one({"salon_id": salon_id, "start_at": start_utc})
         booked = counter["booked"] if counter else 0
-        free = max(0, salon["chairs"] - booked)
+        free = max(0, capacity - booked)
         if start_utc < now_utc + timedelta(minutes=30):
             state = "past"
         elif free == 0:
             state = "full"
-        elif free <= 2 and salon["chairs"] > 2:
+        elif free <= 2 and capacity > 2:
             state = "few_left"
         else:
             state = "available"
@@ -136,7 +161,7 @@ async def get_slots(salon_id: str, date: str):
             label = "Past"
         elif free == 0:
             label = "Full"
-        elif free <= 2 and salon["chairs"] > 2:
+        elif free <= 2 and capacity > 2:
             label = f"{free} left"
         else:
             label = f"{free} free"

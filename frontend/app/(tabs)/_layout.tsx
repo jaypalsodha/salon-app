@@ -13,9 +13,10 @@ export default function TabLayout() {
         tabBarInactiveTintColor: '#8A837A',
         tabBarStyle: {
           backgroundColor: '#F7F1E8',
-          borderTopColor: '#E4D8C8',
-          height: 64 + insets.bottom,
-          paddingTop: 4,
+          borderTopColor: '#E8E0D3',
+          borderTopWidth: 1,
+          height: 68 + insets.bottom,
+          paddingTop: 6,
           paddingBottom: insets.bottom,
         },
         tabBarLabelStyle: {
@@ -23,7 +24,7 @@ export default function TabLayout() {
           lineHeight: 16,
           height: 16,
           flexShrink: 0,
-          fontFamily: font.medium,
+          fontFamily: font.semibold,
         },
         tabBarItemStyle: { flex: 1 },
       }}

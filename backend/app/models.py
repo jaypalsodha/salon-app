@@ -13,6 +13,7 @@ class OwnerCreate(BaseModel):
     name: str = Field(min_length=2)
     email: EmailStr
     password: str
+    invite_code: Optional[str] = Field(default=None, max_length=128)
 
     @field_validator("password")
     @classmethod
@@ -20,6 +21,11 @@ class OwnerCreate(BaseModel):
         if len(value) < 8:
             raise ValueError("Password must be at least 8 characters")
         return value
+
+    @field_validator("invite_code")
+    @classmethod
+    def clean_invite_code(cls, value):
+        return value.strip() if value and value.strip() else None
 
 
 class OwnerLogin(BaseModel):
@@ -43,6 +49,51 @@ class GuestCreate(BaseModel):
     @classmethod
     def phone_valid(cls, value):
         return validate_phone(value)
+
+
+class OtpRequest(BaseModel):
+    phone: str
+    name: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("phone")
+    @classmethod
+    def otp_phone(cls, value: str) -> str:
+        return validate_phone(value)
+
+    @field_validator("name")
+    @classmethod
+    def otp_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = " ".join(value.split())
+        return value or None
+
+
+class OtpVerify(BaseModel):
+    phone: str
+    code: str = Field(min_length=4, max_length=8)
+    name: str = Field(min_length=2, max_length=80)
+
+    @field_validator("phone")
+    @classmethod
+    def verify_phone(cls, value: str) -> str:
+        return validate_phone(value)
+
+    @field_validator("name")
+    @classmethod
+    def verify_name(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Enter your name")
+        return value
+
+    @field_validator("code")
+    @classmethod
+    def verify_code(cls, value: str) -> str:
+        digits = "".join(ch for ch in value.strip() if ch.isdigit())
+        if len(digits) < 4:
+            raise ValueError("Enter the code from your SMS")
+        return digits
 
 
 def validate_hhmm(value: str) -> str:
@@ -83,7 +134,7 @@ class SalonService(BaseModel):
 
 class SalonCreate(BaseModel):
     name: str = Field(min_length=2)
-    tagline: str = Field(min_length=2)
+    tagline: str = ""
     address: str = Field(min_length=4)
     area: str = Field(min_length=2)
     lat: float
@@ -159,9 +210,30 @@ class WalkInCreate(BaseModel):
         return validate_phone(value)
 
 
+class StaffLeave(BaseModel):
+    id: str = Field(min_length=1, max_length=40)
+    start_date: str
+    end_date: str
+
+    @field_validator("start_date", "end_date")
+    @classmethod
+    def valid_date(cls, value: str) -> str:
+        try:
+            return datetime.strptime(value, "%Y-%m-%d").date().isoformat()
+        except ValueError as exc:
+            raise ValueError("Leave dates must use YYYY-MM-DD") from exc
+
+    @model_validator(mode="after")
+    def end_not_before_start(self):
+        if self.end_date < self.start_date:
+            raise ValueError("Leave end date must be on or after the start date")
+        return self
+
+
 class StaffMember(BaseModel):
     id: str = Field(min_length=1, max_length=40)
     name: str = Field(min_length=1, max_length=40)
+    leaves: List[StaffLeave] = Field(default_factory=list, max_length=50)
 
     @field_validator("id")
     @classmethod
@@ -191,6 +263,14 @@ class StaffUpdate(BaseModel):
         names = [person.name.casefold() for person in self.staff]
         if len(names) != len(set(names)):
             raise ValueError("That name is already on the team")
+        for person in self.staff:
+            leave_ids = [leave.id for leave in person.leaves]
+            if len(leave_ids) != len(set(leave_ids)):
+                raise ValueError("Each leave period needs its own id")
+            ordered = sorted(person.leaves, key=lambda leave: leave.start_date)
+            for previous, current in zip(ordered, ordered[1:]):
+                if current.start_date <= previous.end_date:
+                    raise ValueError("Leave periods for one person cannot overlap")
         return self
 
 
@@ -208,3 +288,106 @@ class RatingCreate(BaseModel):
 
 class GoogleSession(BaseModel):
     session_id: str = Field(min_length=8, max_length=512)
+
+
+class SupportRequestCreate(BaseModel):
+    category: Literal[
+        "privacy_deletion",
+        "privacy_access",
+        "privacy_correction",
+        "booking",
+        "refund",
+        "listing",
+        "signin",
+        "other",
+    ]
+    name: str = Field(min_length=2, max_length=80)
+    email: EmailStr
+    booking_reference: Optional[str] = Field(default=None, max_length=32)
+    message: str = Field(min_length=10, max_length=2000)
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, value):
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Enter your name")
+        return value
+
+    @field_validator("booking_reference")
+    @classmethod
+    def clean_reference(cls, value):
+        if value is None:
+            return None
+        value = value.strip().upper()
+        return value or None
+
+    @field_validator("message")
+    @classmethod
+    def clean_message(cls, value):
+        value = value.strip()
+        if len(value) < 10:
+            raise ValueError("Add a short description of your request")
+        return value
+
+
+# --- Live wait-time queue (Phase 2+) API shapes; routes land in later phases ---
+
+LiveSalonStatus = Literal["open", "busy", "closed"]
+
+
+class QueueJoinCreate(BaseModel):
+    salon_id: str = Field(min_length=1)
+    service_ids: List[str] = Field(min_length=1, max_length=5)
+    customer_name: str = Field(min_length=2, max_length=80)
+    customer_phone: str
+    idempotency_key: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("customer_name")
+    @classmethod
+    def clean_join_name(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if len(value) < 2:
+            raise ValueError("Enter your name")
+        return value
+
+    @field_validator("customer_phone")
+    @classmethod
+    def join_phone(cls, value: str) -> str:
+        return validate_phone(value)
+
+    @field_validator("service_ids")
+    @classmethod
+    def clean_services(cls, value: List[str]) -> List[str]:
+        cleaned = [item.strip() for item in value if item and item.strip()]
+        if not cleaned:
+            raise ValueError("Choose a service")
+        if len(cleaned) != len(set(cleaned)):
+            raise ValueError("Remove duplicate services")
+        return cleaned
+
+
+class QueueWalkInCreate(BaseModel):
+    service_id: str = Field(min_length=1)
+    customer_name: Optional[str] = Field(default=None, max_length=80)
+    customer_phone: Optional[str] = Field(default=None, max_length=10)
+    idempotency_key: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("customer_name")
+    @classmethod
+    def clean_walk_name(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = " ".join(value.split())
+        return value or None
+
+    @field_validator("customer_phone")
+    @classmethod
+    def walk_phone(cls, value: Optional[str]) -> Optional[str]:
+        if value is None or value == "":
+            return None
+        return validate_phone(value)
+
+
+class LiveStatusUpdate(BaseModel):
+    live_status: LiveSalonStatus

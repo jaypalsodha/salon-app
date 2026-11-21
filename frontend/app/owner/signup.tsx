@@ -1,6 +1,6 @@
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'expo-router';
 import { useScreenHeader } from '../../lib/screenHeader';
 import * as Location from 'expo-location';
@@ -8,7 +8,7 @@ import { api } from '../../lib/api';
 import { saveSecret } from '../../lib/session';
 import { font } from '../../lib/theme';
 import { Banner } from '../../components/Banner';
-import { PageHeader } from '../../components/PageHeader';
+import { ScreenHeader } from '../../components/ScreenHeader';
 
 const CATEGORIES = ['Haircut', 'Beard', 'Color', 'Styling', 'Spa'];
 const DURATIONS = ['30', '60', '90'];
@@ -22,10 +22,13 @@ export default function Signup() {
   const [step, setStep] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [signupEnabled, setSignupEnabled] = useState(false);
+  const [inviteRequired, setInviteRequired] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
   const [salonName, setSalonName] = useState('');
   const [tagline, setTagline] = useState('');
   const [address, setAddress] = useState('');
@@ -33,10 +36,17 @@ export default function Signup() {
   const [chairs, setChairs] = useState('3');
   const [openTime, setOpenTime] = useState('10:00');
   const [closeTime, setCloseTime] = useState('20:00');
-  const [coords, setCoords] = useState({ lat: 12.9716, lng: 77.5946 });
+  const [coords, setCoords] = useState({ lat: 23.185, lng: 72.618 });
   const [located, setLocated] = useState(false);
   const [services, setServices] = useState<ServiceDraft[]>([emptyService()]);
   useScreenHeader({ headerShown: false, title: 'List your salon', headerTitle: 'List your salon' });
+
+  useEffect(() => {
+    api<{ salon_signup_enabled: boolean; salon_invite_required: boolean }>('/api/config').then((res) => {
+      setSignupEnabled(Boolean(res.ok && res.data?.salon_signup_enabled));
+      setInviteRequired(Boolean(res.ok && res.data?.salon_invite_required));
+    });
+  }, []);
 
   const goBack = () => {
     setError('');
@@ -52,7 +62,7 @@ export default function Signup() {
     setError('');
     const permission = await Location.requestForegroundPermissionsAsync();
     if (permission.status !== 'granted') {
-      setError('Location is off. The pin stays in Bengaluru.');
+      setError('Location is off. The pin stays in Gandhinagar.');
       return;
     }
     const position = await Location.getCurrentPositionAsync({});
@@ -66,6 +76,7 @@ export default function Signup() {
       if (name.trim().length < 2) return setError('Enter your name');
       if (!email.includes('@')) return setError('Enter a valid email');
       if (password.length < 8) return setError('Password must be at least 8 characters');
+      if (inviteRequired && inviteCode.trim().length < 16) return setError('Enter the invitation code from Spalon');
     }
     if (step === 1) {
       if (salonName.trim().length < 2 || tagline.trim().length < 2 || address.trim().length < 4 || area.trim().length < 2) {
@@ -86,6 +97,7 @@ export default function Signup() {
 
   const submit = async () => {
     setError('');
+    if (!signupEnabled) return setError('Salon registration is currently invitation-only');
     const ready = services.filter((service) => service.name.trim());
     if (ready.length === 0) return setError('Add at least one service');
     for (const service of ready) {
@@ -103,7 +115,12 @@ export default function Signup() {
         const signup = await api<{ token: string }>('/api/owner/signup', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name: name.trim(), email: email.trim(), password }),
+          body: JSON.stringify({
+            name: name.trim(),
+            email: email.trim(),
+            password,
+            ...(inviteRequired ? { invite_code: inviteCode.trim() } : {}),
+          }),
         });
         if (!signup.ok || !signup.data?.token) {
           setError(signup.error);
@@ -139,7 +156,7 @@ export default function Signup() {
         setError(salon.error);
         return;
       }
-      router.replace('/owner/dashboard');
+      router.replace('/owner/desk');
     } finally {
       setBusy(false);
     }
@@ -147,7 +164,15 @@ export default function Signup() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <PageHeader title="List your salon" onBack={goBack} />
+      <ScreenHeader kicker="SPALON · FOR SALONS" title="List your salon" onBack={goBack} fallback="/owner/login" />
+      {!signupEnabled ? (
+        <View style={{ padding: 20, paddingTop: 24 }}>
+          <Banner message="Salon registration is currently invitation-only while we onboard pilot partners." />
+          <TouchableOpacity onPress={() => router.replace('/owner/login')}>
+            <Text style={styles.footer}>Back to salon sign in</Text>
+          </TouchableOpacity>
+        </View>
+      ) : (
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32 }}>
         <Text style={styles.step}>Step {step + 1} of 3 · {['Your account', 'The salon', 'What you offer'][step]}</Text>
         <Banner message={error} />
@@ -157,6 +182,17 @@ export default function Signup() {
             <TextInput style={styles.input} placeholder="Your name" placeholderTextColor="#8A837A" value={name} onChangeText={setName} />
             <TextInput style={styles.input} placeholder="Email" placeholderTextColor="#8A837A" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
             <TextInput style={styles.input} placeholder="Password (8+ characters)" placeholderTextColor="#8A837A" value={password} onChangeText={setPassword} secureTextEntry />
+            {inviteRequired ? (
+              <TextInput
+                style={styles.input}
+                placeholder="Salon invitation code"
+                placeholderTextColor="#8A837A"
+                value={inviteCode}
+                onChangeText={setInviteCode}
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+            ) : null}
           </View>
         ) : null}
 
@@ -182,7 +218,7 @@ export default function Signup() {
             <TouchableOpacity style={styles.secondary} onPress={useMyLocation}>
               <Text style={styles.secondaryText}>{located ? 'Location saved' : 'Use my location'}</Text>
             </TouchableOpacity>
-            <Text style={styles.hint}>{located ? 'Pin uses your current location.' : 'Pin is Bengaluru until you share location.'}</Text>
+            <Text style={styles.hint}>{located ? 'Pin uses your current location.' : 'Pin is Gandhinagar until you share location.'}</Text>
           </View>
         ) : null}
 
@@ -230,25 +266,26 @@ export default function Signup() {
           <TouchableOpacity onPress={() => router.push('/owner/login')}><Text style={styles.footer}>Already listed? Sign in</Text></TouchableOpacity>
         ) : null}
       </ScrollView>
+      )}
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  step: { color: '#5E5952', marginBottom: 12, fontFamily: font.medium },
+  step: { color: '#9A5724', marginBottom: 12, fontFamily: font.bold, fontSize: 12, letterSpacing: 0.6 },
   label: { fontFamily: font.medium, color: '#5E5952', fontSize: 13, marginBottom: 6 },
-  input: { backgroundColor: '#fff', borderRadius: 12, padding: 14, marginBottom: 10, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, paddingHorizontal: 15, paddingVertical: 14, marginBottom: 10, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   half: { flex: 1, minWidth: 120 },
-  card: { backgroundColor: '#fff', borderRadius: 16, padding: 12, marginBottom: 12 },
-  chip: { backgroundColor: '#D5E6D8', borderRadius: 16, paddingHorizontal: 12, paddingVertical: 8, marginBottom: 8 },
+  card: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 20, padding: 14, marginBottom: 12 },
+  chip: { backgroundColor: '#D5E6D8', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9, marginBottom: 8 },
   chipOn: { backgroundColor: '#1E2C26' },
   chipText: { color: '#1E2C26', fontFamily: font.medium },
   chipTextOn: { color: '#F7F1E8' },
-  btn: { alignSelf: 'stretch', backgroundColor: '#1E2C26', borderRadius: 24, paddingVertical: 14, alignItems: 'center' },
+  btn: { alignSelf: 'stretch', backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 52, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold },
-  secondary: { backgroundColor: '#D5E6D8', borderRadius: 24, padding: 12, alignItems: 'center', marginBottom: 8 },
+  secondary: { backgroundColor: '#D5E6D8', borderRadius: 18, padding: 13, alignItems: 'center', marginBottom: 8 },
   secondaryText: { color: '#1E2C26', fontFamily: font.semibold },
   hint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8 },
   actions: { marginTop: 8 },

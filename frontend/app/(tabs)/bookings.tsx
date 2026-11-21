@@ -9,17 +9,23 @@ import { clearSecret, saveSecret } from '../../lib/session';
 import { font } from '../../lib/theme';
 import { formatSlot, formatWhen } from '../../lib/time';
 import { Banner } from '../../components/Banner';
+import { LegalFooter } from '../../components/LegalFooter';
+import { SalonMark } from '../../components/SalonMark';
 
 export default function Bookings() {
   const router = useRouter();
   const [bookings, setBookings] = useState<any[]>([]);
+  const [queueEntries, setQueueEntries] = useState<any[]>([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
+  const [guestBookingEnabled, setGuestBookingEnabled] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [tab, setTab] = useState<'upcoming' | 'past'>('upcoming');
   const phoneRef = useRef<ComponentRef<typeof TextInput>>(null);
   const phoneAccessoryId = 'strand-bookings-phone-done';
@@ -30,21 +36,34 @@ export default function Bookings() {
   }, []);
 
   const load = useCallback(async () => {
-    const { token, headers } = await bearer('user_token');
+    const [{ token, headers }, config] = await Promise.all([
+      bearer('user_token'),
+      api<{ guest_booking_enabled: boolean }>('/api/config'),
+    ]);
+    setGuestBookingEnabled(Boolean(config.ok && config.data?.guest_booking_enabled));
     setSignedIn(Boolean(token));
     if (!token) {
       setBookings([]);
+      setQueueEntries([]);
       setError('');
       setLoading(false);
       return;
     }
-    const res = await api<any[]>('/api/bookings/mine', { headers });
+    const [res, queueRes] = await Promise.all([
+      api<any[]>('/api/bookings/mine', { headers }),
+      api<{ entries: any[] }>('/api/queue/mine', { headers }),
+    ]);
     if (!res.ok) {
       setError(res.error);
       setBookings([]);
     } else {
       setError('');
       setBookings(Array.isArray(res.data) ? res.data : []);
+    }
+    if (queueRes.ok && Array.isArray(queueRes.data?.entries)) {
+      setQueueEntries(queueRes.data.entries.filter((row) => row.status === 'waiting' || row.status === 'in_service'));
+    } else {
+      setQueueEntries([]);
     }
     setLoading(false);
   }, []);
@@ -83,6 +102,24 @@ export default function Bookings() {
     await clearSecret('user_token');
     setBookings([]);
     setSignedIn(false);
+    setConfirmDelete(false);
+    setError('');
+  };
+
+  const deleteAccount = async () => {
+    setError('');
+    setDeleting(true);
+    const { headers } = await bearer('user_token');
+    const res = await api('/api/auth/account', { method: 'DELETE', headers });
+    setDeleting(false);
+    if (!res.ok) {
+      setError(res.error);
+      return;
+    }
+    await clearSecret('user_token');
+    setBookings([]);
+    setSignedIn(false);
+    setConfirmDelete(false);
     setError('');
   };
 
@@ -98,17 +135,64 @@ export default function Bookings() {
         contentContainerStyle={{ padding: 20, paddingBottom: 32 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
-        <Text style={styles.title}>My bookings</Text>
-        <View style={styles.segment}>
-          {(['upcoming', 'past'] as const).map((key) => (
-            <TouchableOpacity key={key} style={[styles.segmentBtn, tab === key && styles.segmentOn]} onPress={() => setTab(key)} accessibilityRole="button">
-              <Text style={[styles.segmentText, tab === key && styles.segmentTextOn]}>{key === 'upcoming' ? 'Upcoming' : 'Past'}</Text>
-            </TouchableOpacity>
-          ))}
+        <View style={styles.heading}>
+          <SalonMark size={38} />
+          <View>
+            <Text style={styles.kicker}>YOUR VISITS</Text>
+            <Text style={styles.title}>My bookings</Text>
+          </View>
         </View>
+        <Text style={styles.subtitle}>Appointments and visits, all in one place.</Text>
+        {signedIn ? (
+          <View style={styles.segment}>
+            {(['upcoming', 'past'] as const).map((key) => (
+              <TouchableOpacity
+                key={key}
+                style={[styles.segmentBtn, tab === key && styles.segmentOn]}
+                onPress={() => setTab(key)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: tab === key }}
+              >
+                <Text style={[styles.segmentText, tab === key && styles.segmentTextOn]}>{key === 'upcoming' ? 'Upcoming' : 'Past'}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
         <Banner message={error} />
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 24 }} /> : null}
+        {!loading && signedIn && queueEntries.length > 0 ? (
+          <View style={{ marginBottom: 8 }}>
+            {queueEntries.map((entry) => (
+              <TouchableOpacity
+                key={entry.id}
+                style={styles.queueCard}
+                onPress={() => router.push(`/queue/${entry.id}`)}
+                accessibilityRole="button"
+                accessibilityLabel={`Open live queue at ${entry.salon_name || 'salon'}`}
+              >
+                <View style={styles.queueBadge}>
+                  <Text style={styles.queueBadgeText}>{entry.status === 'in_service' ? 'In chair' : 'In queue'}</Text>
+                </View>
+                <Text style={styles.queueTitle} numberOfLines={1}>
+                  {entry.salon_name || 'Salon'}
+                  {entry.status === 'waiting' && entry.position ? ` · #${entry.position}` : ''}
+                </Text>
+                <Text style={styles.queueMeta} numberOfLines={1}>
+                  {entry.service_name || 'Service'}
+                  {entry.wait?.label ? ` · ${entry.wait.label}` : ''}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        ) : null}
         {!loading && !signedIn ? (
+          !guestBookingEnabled ? (
+            <View style={styles.emptyWrap}>
+              <Ionicons name="shield-checkmark-outline" size={48} color="#8A837A" />
+              <Text style={styles.emptyTitle}>Verified sign-in is coming soon</Text>
+              <Text style={styles.empty}>Booking history will be available after customer phone verification is configured.</Text>
+            </View>
+          ) : (
           <View>
             <View style={styles.emptyWrap}>
               <Ionicons name="person-circle-outline" size={56} color="#8A837A" />
@@ -143,6 +227,7 @@ export default function Bookings() {
               <Text style={styles.btnText}>{busy ? 'Looking…' : 'Show my bookings'}</Text>
             </TouchableOpacity>
           </View>
+          )
         ) : null}
         {!loading && signedIn && shown.length === 0 && !error ? (
           <View style={styles.emptyWrap}>
@@ -173,8 +258,23 @@ export default function Bookings() {
           </TouchableOpacity>
         ))}
         {!loading && signedIn ? (
-          <TouchableOpacity onPress={useAnotherNumber}><Text style={styles.link}>Use another number</Text></TouchableOpacity>
+          <View style={styles.accountBox}>
+            <TouchableOpacity onPress={useAnotherNumber}><Text style={styles.link}>Use another number</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => router.push('/support')}><Text style={styles.link}>Contact support or request my data</Text></TouchableOpacity>
+            {!confirmDelete ? (
+              <TouchableOpacity onPress={() => setConfirmDelete(true)}><Text style={styles.dangerLink}>Delete my account</Text></TouchableOpacity>
+            ) : (
+              <View style={styles.deleteConfirm}>
+                <Text style={styles.empty}>This deletes your Spalon customer profile, signs you out, and cancels upcoming visits. Past booking records needed by salons may be kept for a limited time.</Text>
+                <TouchableOpacity style={[styles.btn, styles.dangerBtn, deleting && styles.disabled]} disabled={deleting} onPress={deleteAccount}>
+                  <Text style={styles.btnText}>{deleting ? 'Deleting…' : 'Yes, delete my account'}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => setConfirmDelete(false)}><Text style={styles.link}>Keep my account</Text></TouchableOpacity>
+              </View>
+            )}
+          </View>
         ) : null}
+        <LegalFooter />
       </ScrollView>
       {Platform.OS === 'ios' ? (
         <InputAccessoryView nativeID={phoneAccessoryId}>
@@ -191,29 +291,41 @@ export default function Bookings() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  title: { fontSize: 32, fontFamily: font.extrabold, color: '#1E2C26' },
-  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 28, padding: 4, marginTop: 16 },
-  segmentBtn: { flex: 1, minHeight: 40, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  kicker: { color: '#9A5724', fontFamily: font.bold, fontSize: 11, letterSpacing: 1.5, marginBottom: 4 },
+  title: { fontSize: 30, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
+  subtitle: { color: '#5E5952', fontFamily: font.regular, marginTop: 4 },
+  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 20, padding: 4, marginTop: 18, marginBottom: 4 },
+  segmentBtn: { flex: 1, minHeight: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: '#1E2C26' },
   segmentText: { color: '#1E2C26', fontFamily: font.semibold },
   segmentTextOn: { color: '#F7F1E8' },
-  emptyWrap: { alignItems: 'center', paddingTop: 48, paddingHorizontal: 12 },
-  emptyTitle: { fontFamily: font.bold, fontSize: 20, color: '#1E2C26', marginTop: 14, textAlign: 'center' },
+  emptyWrap: { alignItems: 'center', paddingTop: 48, paddingHorizontal: 20, paddingBottom: 22, backgroundColor: '#FFFEFB', borderRadius: 24, marginTop: 18, borderWidth: 1, borderColor: '#E8E0D3' },
+  emptyTitle: { fontFamily: font.bold, fontSize: 20, color: '#1E2C26', marginTop: 14, textAlign: 'center', letterSpacing: -0.3 },
   empty: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, lineHeight: 20, textAlign: 'center' },
   field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 16, marginBottom: 8 },
-  card: { backgroundColor: '#fff', borderRadius: 18, padding: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12 },
-  whenCol: { width: 72 },
+  queueCard: { backgroundColor: '#D5E6D8', borderRadius: 20, padding: 16, marginTop: 12, borderWidth: 1, borderColor: '#A9C7B0' },
+  queueBadge: { alignSelf: 'flex-start', backgroundColor: '#1E2C26', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 8 },
+  queueBadgeText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 11 },
+  queueTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17 },
+  queueMeta: { color: '#5E5952', fontFamily: font.medium, fontSize: 13, marginTop: 4 },
+  card: { backgroundColor: '#FFFEFB', borderRadius: 20, padding: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: '#E8E0D3' },
+  whenCol: { width: 72, minHeight: 54, borderRadius: 14, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center' },
   clock: { fontFamily: font.bold, color: '#1E2C26', fontSize: 13 },
   body: { flex: 1, minWidth: 0 },
   ref: { fontFamily: font.medium, color: '#8A837A', letterSpacing: 0.6, marginTop: 4, fontSize: 12 },
-  pill: { flexShrink: 0, backgroundColor: '#D5E6D8', color: '#1E2C26', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, fontFamily: font.semibold, fontSize: 12 },
+  pill: { flexShrink: 0, backgroundColor: '#D5E6D8', color: '#1E2C26', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, fontFamily: font.semibold, fontSize: 11 },
   pillBad: { backgroundColor: '#9C4034', color: '#F7F1E8' },
   service: { fontFamily: font.bold, color: '#1E2C26' },
   meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular, fontSize: 13 },
   btn: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', marginTop: 18, backgroundColor: '#1E2C26', borderRadius: 28, minHeight: 52 },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
-  input: { backgroundColor: '#EBE3D6', borderRadius: 16, paddingHorizontal: 16, minHeight: 52, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  input: { backgroundColor: '#FFFEFB', borderRadius: 16, borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 16, minHeight: 52, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   link: { color: '#1E2C26', fontFamily: font.semibold, marginTop: 14 },
+  dangerLink: { color: '#9C4034', fontFamily: font.semibold, marginTop: 14 },
+  accountBox: { marginTop: 8, marginBottom: 8 },
+  deleteConfirm: { marginTop: 12, backgroundColor: '#FFFEFB', borderRadius: 18, borderWidth: 1, borderColor: '#E8E0D3', padding: 14 },
+  dangerBtn: { backgroundColor: '#9C4034' },
   disabled: { opacity: 0.5 },
   accessory: { backgroundColor: '#EBE3D6', borderTopWidth: 1, borderTopColor: '#E4D8C8', paddingHorizontal: 16, paddingVertical: 10, alignItems: 'flex-end' },
   accessoryText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },

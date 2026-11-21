@@ -6,6 +6,7 @@ from app.routers.payments import create_payment_link, payments_enabled
 from app.models import BookingCreate, RatingCreate, RescheduleCreate
 from app.memory_db import DuplicateKeyError as MemoryDuplicateKeyError
 from app.timeutil import as_utc_naive, block_starts, blocks_fit, hours_on, iso_z, on_slot_grid, to_ist, utcnow
+from app.staffing import available_capacity
 import secrets
 import string
 import asyncio
@@ -17,6 +18,7 @@ except Exception:  # pragma: no cover
 
 router = APIRouter()
 _slot_lock = asyncio.Lock()
+MAX_BOOKING_DAYS_AHEAD = 30
 DUPLICATE_KEY_ERRORS = (MemoryDuplicateKeyError, MongoDuplicateKeyError)
 
 
@@ -100,6 +102,8 @@ async def release_slot(salon_id: str, start_at):
 
 
 async def reserve_blocks(salon_id: str, starts: list, chairs: int):
+    if chairs < 1:
+        raise HTTPException(status_code=409, detail="No team members are available on that date")
     taken = []
     for start in starts:
         if not await reserve_one(salon_id, start, chairs):
@@ -114,12 +118,9 @@ async def release_blocks(salon_id: str, starts: list):
         await release_slot(salon_id, start)
 
 
-def assert_bookable(start, blocks: list, salon: dict):
-    now = utcnow()
-    if start < now + timedelta(minutes=30):
-        raise HTTPException(status_code=400, detail="Booking must be at least 30 minutes from now")
-    if to_ist(start).date() > (to_ist(now) + timedelta(days=6)).date():
-        raise HTTPException(status_code=400, detail="Booking window is at most 6 days ahead")
+def _assert_hours_and_grid(start, blocks: list, salon: dict, now):
+    if to_ist(start).date() > (to_ist(now) + timedelta(days=MAX_BOOKING_DAYS_AHEAD)).date():
+        raise HTTPException(status_code=400, detail=f"Booking window is at most {MAX_BOOKING_DAYS_AHEAD} days ahead")
     window = hours_on(salon, to_ist(start).date())
     if window is None:
         raise HTTPException(status_code=400, detail="The salon is closed that day")
@@ -127,6 +128,23 @@ def assert_bookable(start, blocks: list, salon: dict):
         raise HTTPException(status_code=400, detail="Choose a listed time")
     if not blocks_fit(blocks, window["open_time"], window["close_time"]):
         raise HTTPException(status_code=400, detail="Service runs past closing time")
+
+
+def assert_bookable(start, blocks: list, salon: dict):
+    now = utcnow()
+    if start < now + timedelta(minutes=30):
+        raise HTTPException(status_code=400, detail="Booking must be at least 30 minutes from now")
+    _assert_hours_and_grid(start, blocks, salon, now)
+
+
+def assert_walk_in_bookable(start, blocks: list, salon: dict):
+    """Walk-ins can start in the current chair slot (up to ~30 minutes ago)."""
+    now = utcnow()
+    if start < now - timedelta(minutes=30):
+        raise HTTPException(status_code=400, detail="Walk-in time is too far in the past")
+    if to_ist(start).date() > to_ist(now).date():
+        raise HTTPException(status_code=400, detail="Walk-ins are only for today")
+    _assert_hours_and_grid(start, blocks, salon, now)
 
 
 async def load_salon(salon_id: str):
@@ -149,7 +167,7 @@ async def create_booking(data: BookingCreate, user=Depends(get_current_user)):
     start = as_utc_naive(data.start_at)
     blocks = block_starts(start, service["duration_min"])
     assert_bookable(start, blocks, salon)
-    await reserve_blocks(data.salon_id, blocks, salon["chairs"])
+    await reserve_blocks(data.salon_id, blocks, available_capacity(salon, to_ist(start).date()))
 
     now = utcnow()
     online = data.payment_mode == "online"
@@ -293,7 +311,7 @@ async def reschedule_booking(booking_id: str, data: RescheduleCreate, user=Depen
     new_set = set(new_blocks)
     fresh = [start for start in new_blocks if start not in old_set]
     try:
-        await reserve_blocks(booking["salon_id"], fresh, salon["chairs"])
+        await reserve_blocks(booking["salon_id"], fresh, available_capacity(salon, to_ist(new_start).date()))
     except HTTPException:
         raise
 

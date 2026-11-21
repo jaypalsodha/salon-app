@@ -67,6 +67,14 @@ class InMemoryCollection:
                     self.items.sort(key=lambda item: (item.get(key) is None, item.get(key)), reverse=direction == -1)
                 return self
 
+            def skip(self, count):
+                self.items = self.items[count:]
+                return self
+
+            def limit(self, count):
+                self.items = self.items[:count]
+                return self
+
             async def to_list(self, n=None):
                 if n:
                     return self.items[:n]
@@ -179,11 +187,17 @@ class InMemoryCollection:
                 if not any(self._match(doc, sub) for sub in expected):
                     return False
                 continue
+            if key == "$and":
+                if not all(self._match(doc, sub) for sub in expected):
+                    return False
+                continue
             values = _values_at(doc, key)
             if values is None:
                 if expected is None:
                     continue
                 if isinstance(expected, dict) and set(expected) == {"$ne"}:
+                    if expected["$ne"] is None:
+                        return False
                     continue
                 return False
             if isinstance(expected, dict) and any(str(op).startswith("$") for op in expected):
@@ -241,6 +255,13 @@ def _op_match(value, expected: Dict) -> bool:
         return False
     if "$in" in expected and value not in expected["$in"]:
         return False
+    if "$regex" in expected:
+        import re
+        pattern = expected["$regex"]
+        flags = re.IGNORECASE if "i" in str(expected.get("$options", "")) else 0
+        text = "" if value is None else str(value)
+        if re.search(pattern, text, flags) is None:
+            return False
     return True
 
 

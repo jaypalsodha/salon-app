@@ -7,23 +7,38 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../lib/api';
 import { colors, font } from '../../lib/theme';
+import { asWaitBadge, floatWaitLabel, WAIT_BADGE_COLORS, type WaitInfo } from '../../lib/waitBadge';
+import { useLocale } from '../../lib/i18n';
 import { Banner } from '../../components/Banner';
 import { ChipRow } from '../../components/ChipRow';
+import { LanguageSwitcher } from '../../components/LanguageSwitcher';
+import { LegalFooter } from '../../components/LegalFooter';
+import { SalonMark } from '../../components/SalonMark';
 
 export default function Discover() {
   const router = useRouter();
+  const { t } = useLocale();
   const [salons, setSalons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [location, setLocation] = useState({ lat: 12.9784, lng: 77.6408 });
+  const [location, setLocation] = useState({ lat: 23.185, lng: 72.618 });
   const [category, setCategory] = useState('All');
   const [saved, setSaved] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [located, setLocated] = useState(false);
+  const [locating, setLocating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
-    AsyncStorage.getItem('saved_salons').then(s => s && setSaved(JSON.parse(s)));
+    AsyncStorage.getItem('saved_salons').then((value) => {
+      if (!value) return;
+      try {
+        const parsed = JSON.parse(value);
+        if (Array.isArray(parsed)) setSaved(parsed.filter((id) => typeof id === 'string'));
+      } catch {
+        setSaved([]);
+      }
+    });
     load();
   }, [category, location]);
 
@@ -41,14 +56,22 @@ export default function Discover() {
   };
 
   const requestLocation = async () => {
-    const { status } = await Location.requestForegroundPermissionsAsync();
-    if (status !== 'granted') {
-      setError('Location is off. Showing salons around Indiranagar.');
-      return;
+    setError('');
+    setLocating(true);
+    try {
+      const { status } = await Location.requestForegroundPermissionsAsync();
+      if (status !== 'granted') {
+        setError('Location is off. Showing salons around Gandhinagar.');
+        return;
+      }
+      const loc = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      setLocated(true);
+      setLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude });
+    } catch {
+      setError('Could not get your location. Showing salons around Gandhinagar.');
+    } finally {
+      setLocating(false);
     }
-    const loc = await Location.getCurrentPositionAsync({});
-    setLocated(true);
-    setLocation({ lat: loc.coords.latitude, lng: loc.coords.longitude });
   };
 
   const toggleSave = async (id: string) => {
@@ -58,97 +81,236 @@ export default function Discover() {
   };
 
   const openCount = salons.filter((salon) => salon.is_open_now && Number(salon.distance_km) <= 40).length;
-  const place = located ? 'you' : 'Indiranagar';
-  const lede = openCount > 0 ? `${openCount} open near ${place}` : `Salons near ${place}`;
+  const place = located ? t('discover.placeYou') : t('discover.placeDefault');
+  const lede = openCount > 0
+    ? t('discover.ledeOpen', { n: openCount, place })
+    : t('discover.ledeNear', { place });
   const needle = query.trim().toLowerCase();
   const filtered = salons.filter((salon) => {
     if (category === 'Saved' && !saved.includes(salon.id)) return false;
     if (!needle) return true;
-    return salon.name.toLowerCase().includes(needle) || String(salon.area).toLowerCase().includes(needle);
+    const searchable = [
+      String(salon.name || ''),
+      String(salon.area || ''),
+      ...(Array.isArray(salon.categories) ? salon.categories.map(String) : []),
+    ].join(' ').toLowerCase();
+    return searchable.includes(needle);
+  }).slice().sort((a, b) => {
+    // API already sorts; keep a stable client re-sort after Saved/search filters.
+    const aw = (a.wait || {}) as WaitInfo;
+    const bw = (b.wait || {}) as WaitInfo;
+    const aJoin = aw.accept_joins ? 0 : 1;
+    const bJoin = bw.accept_joins ? 0 : 1;
+    if (aJoin !== bJoin) return aJoin - bJoin;
+    const ad = Number(a.distance_km) || 0;
+    const bd = Number(b.distance_km) || 0;
+    if (ad !== bd) return ad - bd;
+    const aWait = typeof aw.wait_min === 'number' ? aw.wait_min : 10_000;
+    const bWait = typeof bw.wait_min === 'number' ? bw.wait_min : 10_000;
+    return aWait - bWait;
   });
-  const emptyCopy = category === 'Saved'
-    ? 'No saved salons yet. Tap the heart on one you want to keep.'
+  const emptyTitle = category === 'Saved'
+    ? 'Your shortlist starts here'
     : needle
-      ? 'No salons match that search.'
-      : 'No salons in this category yet.';
+      ? 'No salons found'
+      : category === 'All'
+        ? 'No salons here just yet'
+        : `No ${category.toLowerCase()} salons yet`;
+  const emptyDescription = category === 'Saved'
+    ? 'Tap the heart on a salon you like and it will be saved here for later.'
+    : needle
+      ? 'Try another salon name or area, or clear your search to browse nearby.'
+      : category === 'All'
+        ? 'We’re bringing local salons to Spalon. Check back soon.'
+        : `Try another service or browse all salons near ${place}.`;
+  const emptyIcon = category === 'Saved' ? 'heart-outline' : needle ? 'search-outline' : 'cut-outline';
+  const emptyAction = category === 'Saved'
+    ? t('discover.explore')
+    : needle
+      ? 'Clear search'
+      : category === 'All'
+        ? 'Try again'
+        : 'See all salons';
+
+  const handleEmptyAction = () => {
+    if (category === 'Saved') {
+      setCategory('All');
+      setQuery('');
+    } else if (needle) {
+      setQuery('');
+    } else if (category !== 'All') {
+      setCategory('All');
+    } else {
+      void load();
+    }
+  };
 
   return (
     <SafeAreaView style={styles.container}>
-      <View style={styles.header}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.wordmark}>Open Chair</Text>
-          <Text style={styles.lede}>{lede}</Text>
-        </View>
-        <TouchableOpacity style={styles.ownerPill} onPress={() => router.push('/owner/login')}>
-          <Text style={styles.ownerPillText}>For salons</Text>
-        </TouchableOpacity>
-      </View>
-      <View style={styles.searchRow}>
-        <View style={styles.searchWrap}>
-          <Ionicons name="search" size={18} color="#5E5952" />
-          <TextInput
-            style={styles.search}
-            placeholder="Search name or area"
-            placeholderTextColor="#8A837A"
-            value={query}
-            onChangeText={setQuery}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-          />
-          {query ? (
-            <TouchableOpacity onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
-              <Ionicons name="close" size={18} color="#5E5952" />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-        <TouchableOpacity style={[styles.locBtn, located && styles.locBtnOn]} onPress={requestLocation} accessibilityLabel="Salons near me">
-          <Ionicons name="location" size={16} color={located ? '#F7F1E8' : '#1E2C26'} />
-          <Text style={[styles.locText, located && styles.locTextOn]}>Near me</Text>
-        </TouchableOpacity>
-      </View>
-      <View style={styles.filters}>
-        <ChipRow>
-          {['All','Saved','Haircut','Beard','Color','Styling','Spa'].map(c => (
-            <TouchableOpacity key={c} onPress={() => setCategory(c)} style={[styles.chip, category===c && styles.chipActive]}>
-              <Text style={category===c ? styles.chipTextActive : styles.chipText}>{c}</Text>
-            </TouchableOpacity>
-          ))}
-        </ChipRow>
-      </View>
-      {loading ? <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" /> : null}
-      {error ? <View style={{ paddingHorizontal: 16 }}><Banner message={error} /></View> : null}
       <ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
+        stickyHeaderIndices={[1]}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
-        {!loading && filtered.length === 0 ? <Text style={styles.empty}>{emptyCopy}</Text> : null}
-        {filtered.map(s => (
+        <View style={styles.header}>
+          <View style={{ flex: 1 }}>
+            <View style={styles.brandRow}>
+              <SalonMark size={34} />
+              <Text style={styles.wordmark}>{t('discover.wordmark')}</Text>
+            </View>
+            <Text style={styles.lede}>{lede}</Text>
+          </View>
+          <View style={styles.headerActions}>
+            <LanguageSwitcher />
+            <TouchableOpacity
+              style={styles.ownerPill}
+              onPress={() => router.push('/owner/login')}
+              accessibilityRole="button"
+              accessibilityLabel="Salon owner sign in"
+            >
+              <Text style={styles.ownerPillText}>{t('discover.forSalons')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+        <View style={styles.stickyTools}>
+          <View style={styles.searchRow}>
+            <View style={styles.searchWrap}>
+              <Ionicons name="search" size={18} color="#5E5952" />
+              <TextInput
+                style={styles.search}
+                placeholder={t('discover.search')}
+                placeholderTextColor="#8A837A"
+                value={query}
+                onChangeText={setQuery}
+                autoCapitalize="none"
+                autoCorrect={false}
+                returnKeyType="search"
+                accessibilityLabel={t('discover.search')}
+              />
+              {query ? (
+                <TouchableOpacity onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+                  <Ionicons name="close" size={18} color="#5E5952" />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+            <TouchableOpacity style={[styles.locBtn, located && styles.locBtnOn]} onPress={requestLocation} disabled={locating} accessibilityRole="button" accessibilityLabel={t('discover.nearMe')}>
+              {locating ? <ActivityIndicator size="small" color={located ? '#F7F1E8' : '#1E2C26'} /> : <Ionicons name="location" size={16} color={located ? '#F7F1E8' : '#1E2C26'} />}
+              <Text style={[styles.locText, located && styles.locTextOn]}>{locating ? t('discover.finding') : t('discover.nearMe')}</Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.filters}>
+            <ChipRow>
+              {['All','Saved','Haircut','Beard','Color','Styling','Spa'].map(c => (
+                <TouchableOpacity key={c} onPress={() => setCategory(c)} style={[styles.chip, category===c && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: category === c }}>
+                  <Text style={category===c ? styles.chipTextActive : styles.chipText}>{c}</Text>
+                </TouchableOpacity>
+              ))}
+            </ChipRow>
+          </View>
+        </View>
+        {loading ? <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" /> : null}
+        {error ? <View style={{ paddingHorizontal: 16 }}><Banner message={error} /></View> : null}
+        {!loading && filtered.length > 0 ? (
+          <View style={styles.sectionHeading}>
+            <Text style={styles.sectionTitle}>{category === 'Saved' ? t('discover.saved') : t('discover.aroundYou')}</Text>
+            <Text style={styles.sectionMeta}>
+              {filtered.length === 1 ? t('discover.placeOne') : t('discover.places', { n: filtered.length })}
+            </Text>
+          </View>
+        ) : null}
+        {!loading && filtered.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name={emptyIcon} size={26} color="#1E2C26" />
+            </View>
+            <Text style={styles.emptyTitle}>{emptyTitle}</Text>
+            <Text style={styles.emptyDescription}>{emptyDescription}</Text>
+            <TouchableOpacity style={styles.emptyButton} onPress={handleEmptyAction} accessibilityRole="button">
+              <Text style={styles.emptyButtonText}>{emptyAction}</Text>
+              <Ionicons name="arrow-forward" size={16} color="#F7F1E8" />
+            </TouchableOpacity>
+          </View>
+        ) : null}
+        {filtered.map(s => {
+          const wait = (s.wait || null) as WaitInfo | null;
+          const badge = asWaitBadge(wait?.badge);
+          const badgeColors = WAIT_BADGE_COLORS[badge];
+          const floatText = wait
+            ? floatWaitLabel(wait, s.is_open_now ? `${s.chairs_free_now} free now` : `Opens ${s.opens_label || s.open_time}`)
+            : (s.is_open_now ? `${s.chairs_free_now} free now` : `Opens ${s.opens_label || s.open_time}`);
+          return (
           <View key={s.id} style={styles.card}>
-            <TouchableOpacity onPress={() => router.push(`/salon/${s.id}`)}>
-              <Image source={{ uri: s.photo_url }} style={styles.photo} />
-              <View style={[styles.float, !s.is_open_now && styles.floatClosed]}>
-                <Text style={[styles.floatText, !s.is_open_now && styles.floatTextOn]}>{s.is_open_now ? `${s.chairs_free_now} free now` : `Opens ${s.opens_label || s.open_time}`}</Text>
+            <TouchableOpacity
+              onPress={() => router.push(`/salon/${s.id}`)}
+              accessibilityRole="button"
+              accessibilityLabel={wait ? t('discover.viewSalonWait', { name: s.name, wait: floatText }) : t('discover.viewSalon', { name: s.name })}
+            >
+              <Image source={{ uri: s.photo_url }} style={styles.photo} accessibilityLabel={`${s.name} salon`} />
+              <View style={[styles.float, { backgroundColor: badgeColors.bg, borderColor: badgeColors.border, borderWidth: 1 }, badge === 'grey' && !wait?.accept_joins && styles.floatClosed]}>
+                <Text style={[styles.floatText, { color: badgeColors.fg }]}>{floatText}</Text>
               </View>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.photoHeart}
+              onPress={() => toggleSave(s.id)}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel={saved.includes(s.id) ? `Remove ${s.name} from saved salons` : `Save ${s.name}`}
+            >
+              <Ionicons name={saved.includes(s.id) ? 'heart' : 'heart-outline'} size={20} color={saved.includes(s.id) ? '#9C4034' : '#1E2C26'} />
             </TouchableOpacity>
             <View style={styles.body}>
               <View style={styles.titleRow}>
                 <TouchableOpacity style={{ flex: 1, minWidth: 0 }} onPress={() => router.push(`/salon/${s.id}`)}>
                   <Text style={styles.name} numberOfLines={1}>{s.name}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => toggleSave(s.id)} hitSlop={8}>
-                  <Ionicons name={saved.includes(s.id) ? 'heart' : 'heart-outline'} size={22} color="#1E2C26" />
-                </TouchableOpacity>
+                {s.rating ? (
+                  <View style={styles.rating}>
+                    <Ionicons name="star" size={13} color="#9A5724" />
+                    <Text style={styles.ratingText}>{s.rating}</Text>
+                  </View>
+                ) : null}
               </View>
               <TouchableOpacity onPress={() => router.push(`/salon/${s.id}`)}>
-                <Text style={styles.meta} numberOfLines={1}>{s.area} · {s.distance_km} km · {s.rating ? `${s.rating} · ${s.review_count} reviews` : 'New'}</Text>
-                <Text style={styles.price}>from ₹{s.starting_price}</Text>
+                <View style={styles.metaRow}>
+                  <Ionicons name="location-outline" size={13} color="#8A837A" />
+                  <Text style={styles.meta} numberOfLines={1}>{s.area} · {s.distance_km} km</Text>
+                  <Text style={styles.metaDot}>·</Text>
+                  <Text style={styles.meta} numberOfLines={1}>
+                    {s.rating ? t('discover.ratings', { n: s.review_count }) : t('discover.newOnSpalon')}
+                  </Text>
+                </View>
               </TouchableOpacity>
+              {Array.isArray(s.categories) && s.categories.length > 0 ? (
+                <View style={styles.specialties}>
+                  <Ionicons name="sparkles-outline" size={13} color="#9A5724" />
+                  <Text style={styles.specialtyText} numberOfLines={1}>{s.categories.slice(0, 3).join(' · ')}</Text>
+                </View>
+              ) : null}
+              <View style={styles.priceRow}>
+                <View>
+                  <Text style={styles.priceHint}>{t('discover.startingAt')}</Text>
+                  <Text style={styles.price}>₹{s.starting_price}</Text>
+                </View>
+                <TouchableOpacity
+                  style={styles.exploreButton}
+                  onPress={() => router.push(`/salon/${s.id}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${t('discover.explore')} ${s.name}`}
+                >
+                  <Text style={styles.exploreText}>{t('discover.explore')}</Text>
+                  <Ionicons name="arrow-forward" size={15} color="#F7F1E8" />
+                </TouchableOpacity>
+              </View>
             </View>
           </View>
-        ))}
+          );
+        })}
+        <View style={styles.footerPad}>
+          <LegalFooter />
+        </View>
       </ScrollView>
     </SafeAreaView>
   );
@@ -156,35 +318,58 @@ export default function Discover() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 12, alignItems: 'center', gap: 12 },
-  wordmark: { fontSize: 26, fontFamily: font.extrabold, color: '#1E2C26' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6, alignItems: 'center', gap: 12 },
+  brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  wordmark: { fontSize: 24, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
   lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 2 },
-  ownerPill: { backgroundColor: '#1E2C26', borderRadius: 18, paddingHorizontal: 12, paddingVertical: 8 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 },
+  ownerPill: { backgroundColor: '#1E2C26', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
   ownerPillText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 13 },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 12 },
-  searchWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderRadius: 16, paddingHorizontal: 14, height: 46 },
-  search: { flex: 1, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
-  locBtn: { height: 46, borderRadius: 16, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 4, paddingHorizontal: 12 },
+  stickyTools: { backgroundColor: '#F7F1E8', paddingTop: 3, paddingBottom: 6, zIndex: 2, elevation: 2, borderBottomWidth: 1, borderBottomColor: '#E8E0D3' },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 6 },
+  searchWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderRadius: 16, paddingHorizontal: 13, height: 46, borderWidth: 1, borderColor: '#E8E0D3' },
+  search: { flex: 1, minWidth: 0, fontFamily: font.regular, color: '#1E2C26', fontSize: 14 },
+  locBtn: { height: 46, borderRadius: 16, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5, paddingHorizontal: 10 },
   locBtnOn: { backgroundColor: '#1E2C26' },
-  locText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  locText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
   locTextOn: { color: '#F7F1E8' },
-  filters: { marginBottom: 16 },
+  filters: { marginBottom: 0 },
   list: { flex: 1 },
-  listContent: { paddingTop: 4, paddingBottom: 28 },
-  empty: { color: '#5E5952', fontFamily: font.regular, marginHorizontal: 16, marginTop: 12, lineHeight: 20 },
-  chip: { backgroundColor: '#D5E6D8', paddingHorizontal: 14, height: 36, borderRadius: 18, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
+  listContent: { paddingBottom: 28 },
+  footerPad: { paddingHorizontal: 16, paddingBottom: 8 },
+  emptyCard: { alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#EEE8DE', borderRadius: 24, marginHorizontal: 16, marginTop: 18, paddingHorizontal: 22, paddingVertical: 26 },
+  emptyIcon: { width: 58, height: 58, borderRadius: 20, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center' },
+  emptyTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 20, letterSpacing: -0.3, marginTop: 16, textAlign: 'center' },
+  emptyDescription: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 21, marginTop: 7, textAlign: 'center' },
+  emptyButton: { backgroundColor: '#1E2C26', borderRadius: 16, minHeight: 46, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 18 },
+  emptyButtonText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
+  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginHorizontal: 16, marginTop: 10, marginBottom: 8 },
+  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 19, letterSpacing: -0.3 },
+  sectionMeta: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
+  chip: { backgroundColor: '#D5E6D8', paddingHorizontal: 13, height: 34, borderRadius: 17, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
   chipActive: { backgroundColor: '#1E2C26' },
   chipText: { color: '#1E2C26', fontFamily: font.medium },
   chipTextActive: { color: '#F7F1E8', fontFamily: font.medium },
-  card: { backgroundColor: '#fff', marginHorizontal: 16, marginBottom: 16, borderRadius: 22, overflow: 'hidden' },
-  photo: { width: '100%', height: 168, backgroundColor: '#D5E6D8' },
-  float: { position: 'absolute', left: 12, bottom: 12, backgroundColor: '#F7F1E8', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 5 },
+  card: { backgroundColor: '#FFFEFB', marginHorizontal: 16, marginBottom: 12, borderRadius: 21, overflow: 'hidden', borderWidth: 1, borderColor: '#E8E0D3', shadowColor: '#33291F', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 1 },
+  photo: { width: '100%', height: 132, backgroundColor: '#D5E6D8' },
+  float: { position: 'absolute', left: 10, bottom: 10, backgroundColor: '#F7F1E8', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 6 },
   floatClosed: { backgroundColor: '#1E2C26' },
-  floatText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 12 },
+  floatText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 11 },
   floatTextOn: { color: '#F7F1E8' },
-  body: { padding: 14 },
+  photoHeart: { position: 'absolute', top: 10, right: 10, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
+  body: { paddingHorizontal: 13, paddingTop: 10, paddingBottom: 12 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  name: { fontSize: 18, fontFamily: font.bold, color: '#1E2C26' },
-  meta: { color: '#5E5952', marginTop: 4, fontFamily: font.regular },
-  price: { marginTop: 6, fontFamily: font.semibold, color: colors.copper },
+  name: { fontSize: 17, fontFamily: font.bold, color: '#1E2C26', letterSpacing: -0.2 },
+  rating: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F4E0C8', borderRadius: 11, paddingHorizontal: 7, paddingVertical: 4 },
+  ratingText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 12 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 4, minWidth: 0 },
+  specialties: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 },
+  specialtyText: { flex: 1, color: '#9A5724', fontFamily: font.medium, fontSize: 12 },
+  meta: { flexShrink: 1, color: '#5E5952', fontFamily: font.regular, fontSize: 12 },
+  metaDot: { color: '#8A837A', marginHorizontal: 1, fontSize: 12 },
+  priceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  priceHint: { fontFamily: font.medium, color: '#8A837A', fontSize: 10 },
+  price: { fontFamily: font.bold, color: colors.copper, fontSize: 15, marginTop: 1 },
+  exploreButton: { backgroundColor: '#1E2C26', borderRadius: 14, minHeight: 38, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
+  exploreText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 12 },
 });

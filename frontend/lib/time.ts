@@ -1,3 +1,5 @@
+export const BOOKING_DAYS_AHEAD = 30;
+
 export function istDateString(date: Date): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Asia/Kolkata',

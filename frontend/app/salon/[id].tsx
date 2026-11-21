@@ -10,10 +10,15 @@ import { api } from '../../lib/api';
 import { googleStartUrl, rememberSalon } from '../../lib/googleReturn';
 import { saveSecret } from '../../lib/session';
 import { colors, font } from '../../lib/theme';
-import { istDateString, istDayParts, nextDays } from '../../lib/time';
-import { dayKeyFromDate, isClosedOn, weekFrom } from '../../lib/hours';
+import { BOOKING_DAYS_AHEAD, istDateString, istDayParts, nextDays } from '../../lib/time';
+import { dayKeyFromDate, isClosedOn, weekFrom, type DayKey } from '../../lib/hours';
+import { asWaitBadge, joinWaitPill, shortWaitLabel, WAIT_BADGE_COLORS, type WaitInfo } from '../../lib/waitBadge';
+import { useLocale } from '../../lib/i18n';
+import { requestOtp, verifyOtp } from '../../lib/otpAuth';
 import { Banner } from '../../components/Banner';
-import { PageHeader } from '../../components/PageHeader';
+import { LanguageSwitcher } from '../../components/LanguageSwitcher';
+import { ScreenHeader } from '../../components/ScreenHeader';
+import { SalonMark } from '../../components/SalonMark';
 
 function slotClock(iso: string) {
   return new Intl.DateTimeFormat('en-US', {
@@ -23,6 +28,16 @@ function slotClock(iso: string) {
     hour12: true,
   }).format(new Date(iso));
 }
+
+const DAY_NAME: Record<DayKey, string> = {
+  mon: 'Monday',
+  tue: 'Tuesday',
+  wed: 'Wednesday',
+  thu: 'Thursday',
+  fri: 'Friday',
+  sat: 'Saturday',
+  sun: 'Sunday',
+};
 
 function clockLabel(hhmm: string) {
   const [hour, minute] = hhmm.split(':').map(Number);
@@ -71,16 +86,24 @@ export default function SalonDetail() {
   const { id } = useLocalSearchParams();
   const salonId = String(id || '');
   const router = useRouter();
+  const { t } = useLocale();
   const [salon, setSalon] = useState<any>(null);
   const [selectedService, setSelectedService] = useState<any>(null);
   const [selectedDate, setSelectedDate] = useState(nextDays()[0].date);
   const [slots, setSlots] = useState<any[]>([]);
   const [selectedSlot, setSelectedSlot] = useState<any>(null);
   const [showSheet, setShowSheet] = useState(false);
+  const [showJoinSheet, setShowJoinSheet] = useState(false);
+  const [visitMode, setVisitMode] = useState<'queue' | 'later'>('queue');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [paymentMode, setPaymentMode] = useState<'at_salon' | 'online'>('at_salon');
   const [paymentsEnabled, setPaymentsEnabled] = useState(false);
+  const [guestBookingEnabled, setGuestBookingEnabled] = useState(false);
+  const [otpAuthEnabled, setOtpAuthEnabled] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [devCodeHint, setDevCodeHint] = useState('');
   const [error, setError] = useState('');
   const [sheetError, setSheetError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -92,7 +115,7 @@ export default function SalonDetail() {
   const timeY = useRef(0);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
-  const days = nextDays();
+  const days = nextDays(BOOKING_DAYS_AHEAD + 1);
   const phoneAccessoryId = 'strand-phone-done';
   useScreenHeader({
     headerShown: false,
@@ -101,7 +124,7 @@ export default function SalonDetail() {
   });
 
   useEffect(() => {
-    if (!showSheet) return;
+    if (!showSheet && !showJoinSheet) return;
     const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
     const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
     const showSub = Keyboard.addListener(showEvent, (event) => {
@@ -113,7 +136,7 @@ export default function SalonDetail() {
       hideSub.remove();
       setKeyboardHeight(0);
     };
-  }, [showSheet]);
+  }, [showSheet, showJoinSheet]);
 
   const loadSlots = useCallback(async (date: string) => {
     const res = await api<any[]>(`/api/salons/${salonId}/slots?date=${date}`);
@@ -127,7 +150,7 @@ export default function SalonDetail() {
       setLoading(true);
       const [salonRes, configRes] = await Promise.all([
         api(`/api/salons/${salonId}`),
-        api<{ payments_enabled: boolean }>('/api/config'),
+        api<{ payments_enabled: boolean; guest_booking_enabled: boolean; otp_auth_enabled?: boolean }>('/api/config'),
       ]);
       if (!active) return;
       if (!salonRes.ok || !salonRes.data) {
@@ -137,6 +160,8 @@ export default function SalonDetail() {
         setSalon(salonRes.data);
       }
       setPaymentsEnabled(Boolean(configRes.ok && configRes.data?.payments_enabled));
+      setGuestBookingEnabled(Boolean(configRes.ok && configRes.data?.guest_booking_enabled));
+      setOtpAuthEnabled(Boolean(configRes.ok && configRes.data?.otp_auth_enabled));
       setLoading(false);
     })();
     return () => { active = false; };
@@ -150,6 +175,12 @@ export default function SalonDetail() {
     AsyncStorage.getItem('guest_name').then((value) => { if (value) setName(value); });
     AsyncStorage.getItem('guest_phone').then((value) => { if (value) setPhone(value); });
   }, []);
+
+  useEffect(() => {
+    const waitInfo = (salon?.wait || null) as WaitInfo | null;
+    if (waitInfo && waitInfo.accept_joins === false) setVisitMode('later');
+    else if (waitInfo?.accept_joins) setVisitMode('queue');
+  }, [salon?.id, salon?.wait?.accept_joins, salon?.wait?.live_status]);
 
   useEffect(() => {
     let active = true;
@@ -196,35 +227,41 @@ export default function SalonDetail() {
     window.location.assign(googleStartUrl(window.location.origin, salonId));
   };
 
-  const book = async () => {
-    Keyboard.dismiss();
-    setSheetError('');
+  const ensureGuest = async () => {
     if (name.trim().length < 2) {
       setSheetError('Enter your name');
-      return;
+      return null;
     }
     if (!/^[6-9]\d{9}$/.test(phone)) {
       setSheetError('Phone must be 10 digits starting with 6-9');
-      return;
+      return null;
     }
+    const guest = await api<{ token: string }>('/api/auth/guest', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name.trim(), phone }),
+    });
+    if (!guest.ok || !guest.data?.token) {
+      setSheetError(guest.error);
+      return null;
+    }
+    await saveSecret('user_token', guest.data.token);
+    await AsyncStorage.multiSet([['guest_name', name.trim()], ['guest_phone', phone]]);
+    return guest.data.token;
+  };
+
+  const book = async () => {
+    Keyboard.dismiss();
+    setSheetError('');
     setBusy(true);
     try {
-      const guest = await api<{ token: string }>('/api/auth/guest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), phone }),
-      });
-      if (!guest.ok || !guest.data?.token) {
-        setSheetError(guest.error);
-        return;
-      }
-      await saveSecret('user_token', guest.data.token);
-      await AsyncStorage.multiSet([['guest_name', name.trim()], ['guest_phone', phone]]);
+      const token = await ensureGuest();
+      if (!token) return;
       const res = await api<any>('/api/bookings', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${guest.data.token}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
           salon_id: salonId,
@@ -256,11 +293,115 @@ export default function SalonDetail() {
     }
   };
 
+  const sendJoinOtp = async () => {
+    Keyboard.dismiss();
+    setSheetError('');
+    if (name.trim().length < 2) {
+      setSheetError('Enter your name');
+      return;
+    }
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      setSheetError('Phone must be 10 digits starting with 6-9');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await requestOtp(phone, name.trim());
+      if (!res.ok) {
+        setSheetError(res.error || 'Could not send code');
+        return;
+      }
+      setOtpSent(true);
+      setDevCodeHint(res.data?.dev_code ? String(res.data.dev_code) : '');
+      if (res.data?.dev_code) setOtpCode(res.data.dev_code);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const joinWithToken = async (token: string) => {
+    if (!selectedService) {
+      setSheetError('Choose a service');
+      return;
+    }
+    const key = `join:${salonId}:${selectedService.id}:${Date.now()}`;
+    const res = await api<any>('/api/queue/join', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+        'Idempotency-Key': key,
+      },
+      body: JSON.stringify({
+        salon_id: salonId,
+        service_ids: [selectedService.id],
+        customer_name: name.trim(),
+        customer_phone: phone,
+        idempotency_key: key,
+      }),
+    });
+    if (!res.ok || !res.data?.id) {
+      setSheetError(res.error || 'Could not join the queue');
+      return;
+    }
+    await AsyncStorage.setItem('active_queue_entry_id', res.data.id);
+    setShowJoinSheet(false);
+    setSheetError('');
+    setOtpSent(false);
+    setOtpCode('');
+    setDevCodeHint('');
+    Keyboard.dismiss();
+    router.replace(`/queue/${res.data.id}`);
+  };
+
+  const joinQueue = async () => {
+    Keyboard.dismiss();
+    setSheetError('');
+    if (!selectedService) {
+      setSheetError('Choose a service');
+      return;
+    }
+    if (otpAuthEnabled && !otpSent) {
+      await sendJoinOtp();
+      return;
+    }
+    setBusy(true);
+    try {
+      if (otpAuthEnabled) {
+        if (!/^\d{4,8}$/.test(otpCode.trim())) {
+          setSheetError('Enter the SMS code');
+          return;
+        }
+        const verified = await verifyOtp(phone, otpCode.trim(), name.trim());
+        if (!verified.ok || !verified.data?.token) {
+          setSheetError(verified.error || 'Could not verify code');
+          return;
+        }
+        await joinWithToken(verified.data.token);
+        return;
+      }
+      const token = await ensureGuest();
+      if (!token) return;
+      await joinWithToken(token);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // allow sendJoinOtp to manage busy when called from joinQueue path above
+  const openJoinSheet = () => {
+    setSheetError('');
+    setOtpSent(false);
+    setOtpCode('');
+    setDevCodeHint('');
+    setShowJoinSheet(true);
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
         <Stack.Screen options={{ headerShown: false, title: 'Salon' }} />
-        <PageHeader title="Salon" fallback="/" />
+        <ScreenHeader title="Salon" fallback="/" />
         <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" />
       </SafeAreaView>
     );
@@ -270,7 +411,7 @@ export default function SalonDetail() {
     return (
       <SafeAreaView style={styles.container}>
         <Stack.Screen options={{ headerShown: false, title: 'Salon' }} />
-        <PageHeader title="Salon" fallback="/" />
+        <ScreenHeader title="Salon" fallback="/" />
         <View style={{ paddingHorizontal: 20 }}>
           <Banner message={error || 'Could not load this salon'} />
         </View>
@@ -285,21 +426,48 @@ export default function SalonDetail() {
   };
   const week = weekFrom(salon.open_time, salon.close_time, salon.hours);
   const closedDay = isClosedOn(week, selectedDate);
+  const holidayDays = week.filter((day) => day.closed).map((day) => DAY_NAME[day.day]);
   const todayRow = week.find((row) => row.day === dayKeyFromDate(istDateString(new Date())));
-  const openHours = todayRow && !todayRow.closed ? `${clockLabel(todayRow.open_time)}–${clockLabel(todayRow.close_time)}` : '';
-  const chairLine = !todayRow || todayRow.closed
-    ? 'Closed today'
-    : salon.is_open_now
-      ? `${salon.chairs_free_now} of ${salon.chairs_total} chairs free`
-      : 'Closed now';
+  const openHours = todayRow && !todayRow.closed
+    ? `Today · ${clockLabel(todayRow.open_time).replace(':00', '')}–${clockLabel(todayRow.close_time).replace(':00', '')}`
+    : '';
+  const freeChairs = Number(salon.chairs_free_now) || 0;
+  const wait = (salon.wait || null) as WaitInfo | null;
+  const waitBadge = asWaitBadge(wait?.badge);
+  const waitColors = WAIT_BADGE_COLORS[waitBadge];
+  const canBook = guestBookingEnabled || otpAuthEnabled;
+  const acceptJoins = Boolean(wait?.accept_joins) && canBook;
+  const chairLine = wait
+    ? shortWaitLabel(wait)
+    : !todayRow || todayRow.closed
+      ? t('wait.closed')
+      : salon.is_open_now
+        ? `Open now · ${freeChairs} ${freeChairs === 1 ? 'chair' : 'chairs'} free`
+        : t('wait.closed');
+  const salonCategories: string[] = [...new Set<string>(
+    (salon.services || [])
+      .map((service: any) => String(service.category || '').trim())
+      .filter(Boolean),
+  )].slice(0, 3);
+  const mapUrl = directionsUrl(salon);
+  const effectiveMode = acceptJoins ? visitMode : 'later';
 
   return (
     <SafeAreaView style={styles.container}>
       <Stack.Screen options={{ headerShown: false, title: salon.name || 'Salon' }} />
-      <ScrollView ref={scrollRef} style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 24 }}>
+      <ScrollView
+        ref={scrollRef}
+        style={{ flex: 1 }}
+        contentContainerStyle={{ paddingBottom: 24 }}
+      >
         <View>
           <Image source={{ uri: salon.photo_url }} style={styles.photo} />
-          <TouchableOpacity style={styles.back} onPress={() => router.back()} accessibilityLabel="Back">
+          <TouchableOpacity
+            style={styles.back}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
             <Ionicons name="chevron-back" size={22} color="#F7F1E8" />
           </TouchableOpacity>
           <TouchableOpacity style={styles.heart} onPress={toggleSaved} accessibilityRole="button" accessibilityLabel={saved ? 'Saved salon' : 'Save salon'}>
@@ -307,51 +475,122 @@ export default function SalonDetail() {
           </TouchableOpacity>
         </View>
         <View style={styles.content}>
-          <View style={styles.nameRow}>
-            <Text style={styles.name} numberOfLines={2}>{salon.name}</Text>
-            <TouchableOpacity style={styles.share} onPress={shareSalon} accessibilityRole="button" accessibilityLabel="Share salon">
-              <Ionicons name="share-outline" size={18} color="#1E2C26" />
-            </TouchableOpacity>
-            <View style={styles.ratingPill}>
-              <Ionicons name="star" size={14} color="#C17A3A" />
-              <Text style={styles.ratingText}>{salon.rating ? Number(salon.rating).toFixed(1) : 'New'}</Text>
+          <View style={styles.salonInfoCard}>
+            <View style={styles.nameRow}>
+              <SalonMark size={30} />
+              <Text style={styles.name} numberOfLines={2}>{salon.name}</Text>
+              <TouchableOpacity style={styles.share} onPress={shareSalon} accessibilityRole="button" accessibilityLabel="Share salon">
+                <Ionicons name="share-outline" size={18} color="#1E2C26" />
+              </TouchableOpacity>
+              <View style={styles.ratingPill}>
+                <Ionicons name="star" size={14} color="#C17A3A" />
+                <Text style={styles.ratingText}>{salon.rating ? Number(salon.rating).toFixed(1) : 'New'}</Text>
+              </View>
             </View>
-          </View>
-          {salon.tagline ? <Text style={styles.tagline}>{salon.tagline}</Text> : null}
-          <View style={styles.statusBlock}>
-            <View style={styles.statusRow}>
-              <View style={[styles.statusDot, !salon.is_open_now && styles.statusDotOff]} />
-              <Text style={styles.statusText}>{chairLine}</Text>
+            {salon.tagline ? <Text style={styles.tagline}>{salon.tagline}</Text> : null}
+            <View style={styles.facts}>
+              <Text style={styles.serviceCount}>{t('salon.servicesCount', { n: salon.services?.length || 0 })}</Text>
+              {salonCategories.map((category) => <Text key={category} style={styles.fact}>{category}</Text>)}
             </View>
-            {openHours ? <Text style={styles.hoursLine}>Open {openHours}</Text> : null}
-          </View>
-          {salon.address || directionsUrl(salon) ? (
-            <View style={styles.placeRow}>
-              {salon.address ? <Text style={styles.address}>{salon.address}</Text> : <View style={{ flex: 1 }} />}
-              {directionsUrl(salon) ? (
-                <TouchableOpacity
-                  style={styles.directions}
-                  onPress={() => Linking.openURL(directionsUrl(salon))}
-                  accessibilityRole="button"
-                  accessibilityLabel={salon.name ? `Directions to ${salon.name}` : 'Directions'}
-                >
-                  <Ionicons name="navigate" size={16} color="#1E2C26" />
-                  <Text style={styles.directionsText}>Directions</Text>
-                </TouchableOpacity>
+
+            <View style={styles.langRow}>
+              <LanguageSwitcher />
+            </View>
+
+            <View style={styles.infoDivider} />
+            <View style={styles.availabilityInfo}>
+              <View style={styles.statusRow}>
+                <View style={[styles.statusDot, { backgroundColor: waitColors.fg }, (!wait?.accept_joins && waitBadge === 'grey') && styles.statusDotOff]} />
+                <Text style={styles.statusText}>{chairLine}</Text>
+              </View>
+              {wait ? (
+                <View style={[styles.waitPill, { backgroundColor: waitColors.bg, borderColor: waitColors.border }]}>
+                  <Text style={[styles.waitPillText, { color: waitColors.fg }]}>
+                    {joinWaitPill(wait)}
+                  </Text>
+                </View>
+              ) : null}
+              {openHours ? <Text style={styles.hoursLine}>{openHours}</Text> : null}
+              {holidayDays.length > 0 ? (
+                <View style={styles.holidayLine}>
+                  <Ionicons name="calendar-outline" size={13} color={colors.copper} />
+                  <Text style={styles.holidayText}>
+                    Weekly off · {holidayDays.join(', ')}
+                  </Text>
+                </View>
               ) : null}
             </View>
-          ) : null}
-          <Banner message={error} />
 
-          <Text style={styles.heading}>Select a service</Text>
+            {salon.address || mapUrl ? (
+              <>
+                <View style={styles.infoDivider} />
+                <View style={styles.locationRow}>
+                  {salon.address ? (
+                    <View style={styles.addressRow}>
+                      <Ionicons name="location-outline" size={17} color={colors.copper} />
+                      <Text style={styles.address}>{salon.address}</Text>
+                    </View>
+                  ) : null}
+                  {mapUrl ? (
+                    <TouchableOpacity
+                      style={styles.directions}
+                      onPress={() => Linking.openURL(mapUrl)}
+                      accessibilityRole="button"
+                      accessibilityLabel={salon.name ? `Get directions to ${salon.name}` : 'Get directions'}
+                    >
+                      <Ionicons name="navigate" size={16} color="#F7F1E8" />
+                      <Text style={styles.directionsText}>Directions</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              </>
+            ) : null}
+          </View>
+          <Banner message={error} />
+          {!canBook ? (
+            <Text style={styles.bookingNotice}>Bookings will be available once verified customer sign-in is set up.</Text>
+          ) : null}
+
+          {canBook ? (
+            <View style={styles.modeRow}>
+              <TouchableOpacity
+                style={[styles.modeChip, effectiveMode === 'queue' && styles.modeChipOn, !acceptJoins && styles.disabled]}
+                disabled={!acceptJoins}
+                onPress={() => setVisitMode('queue')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: effectiveMode === 'queue', disabled: !acceptJoins }}
+                accessibilityLabel={t('salon.joinQueue')}
+              >
+                <Text style={[styles.modeChipText, effectiveMode === 'queue' && styles.modeChipTextOn]}>{t('salon.joinQueue')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modeChip, effectiveMode === 'later' && styles.modeChipOn]}
+                onPress={() => setVisitMode('later')}
+                accessibilityRole="button"
+                accessibilityState={{ selected: effectiveMode === 'later' }}
+                accessibilityLabel={t('salon.bookLater')}
+              >
+                <Text style={[styles.modeChipText, effectiveMode === 'later' && styles.modeChipTextOn]}>{t('salon.bookLater')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <Text style={styles.heading}>{t('salon.selectService')}</Text>
           {(salon.services || []).map((service: any) => {
             const on = selectedService?.id === service.id;
             return (
-              <TouchableOpacity key={service.id} style={[styles.service, on && styles.serviceOn]} onPress={() => {
-                setSelectedService(service);
-                setSelectedSlot(null);
-                setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(220 + timeY.current - 12, 0), animated: true }), 60);
-              }}>
+              <TouchableOpacity
+                key={service.id}
+                style={[styles.service, on && styles.serviceOn]}
+                onPress={() => {
+                  setSelectedService(service);
+                  setSelectedSlot(null);
+                  setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(220 + timeY.current - 12, 0), animated: true }), 60);
+                }}
+                accessibilityRole="button"
+                accessibilityState={{ selected: on }}
+                accessibilityLabel={`${service.name}, ${service.duration_min} minutes, ₹${service.price_inr}`}
+              >
                 <View style={styles.serviceCopy}>
                   <Text style={styles.serviceName} numberOfLines={1}>{service.name}</Text>
                   <Text style={styles.meta}>{service.category} · {service.duration_min} min</Text>
@@ -362,26 +601,51 @@ export default function SalonDetail() {
             );
           })}
 
-          {!selectedService ? <Text style={styles.prompt}>Choose a service to see open times.</Text> : (
+          {effectiveMode === 'queue' ? (
+            <Text style={styles.prompt}>
+              {selectedService
+                ? t('salon.readyJoin', { name: selectedService.name })
+                : t('salon.chooseThenJoin')}
+            </Text>
+          ) : !selectedService ? <Text style={styles.prompt}>Choose a service to see open times.</Text> : (
             <View onLayout={(event) => { timeY.current = event.nativeEvent.layout.y; }}>
-          <Text style={styles.heading}>Pick a date</Text>
+          <Text style={[styles.heading, styles.dateHeading]}>{t('salon.pickDate')}</Text>
+          <Text style={styles.dateHint}>Swipe to see dates up to 30 days ahead</Text>
           <View style={styles.dayScroll}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={styles.dayContent}>
               {days.map((day, index) => {
                 const parts = istDayParts(day.date);
                 const on = selectedDate === day.date;
+                const holiday = isClosedOn(week, day.date);
                 return (
-                  <TouchableOpacity key={day.date} style={[styles.dayCard, on && styles.dayCardOn]} onPress={() => { setSelectedDate(day.date); setSelectedSlot(null); }}>
+                  <TouchableOpacity
+                    key={day.date}
+                    style={[styles.dayCard, holiday && styles.holidayDayCard, on && styles.dayCardOn]}
+                    onPress={() => { setSelectedDate(day.date); setSelectedSlot(null); }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${parts.weekday}, ${parts.day} ${parts.month}${holiday ? ', weekly holiday' : ''}`}
+                  >
                     <Text style={[styles.dayTop, on && styles.dayTextOn]}>{index === 0 ? 'Today' : parts.weekday}</Text>
                     <Text style={[styles.dayBottom, on && styles.dayTextOn]}>{parts.day} {parts.month}</Text>
+                    {holiday ? <Text style={[styles.dayHoliday, on && styles.dayHolidayOn]}>Holiday</Text> : null}
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
           </View>
-          <Text style={styles.heading}>Available slots</Text>
+          <Text style={styles.heading}>{t('salon.availableSlots')}</Text>
 
-          {closedDay ? <Text style={styles.meta}>Closed this day.</Text> : null}
+          {closedDay ? (
+            <View style={styles.closedDayNotice} accessibilityRole="alert">
+              <View style={styles.closedDayIcon}>
+                <Ionicons name="calendar-clear-outline" size={19} color={colors.copper} />
+              </View>
+              <View style={styles.closedDayCopy}>
+                <Text style={styles.closedDayTitle}>Closed on this date</Text>
+                <Text style={styles.closedDayText}>No appointment times are available. Choose another day.</Text>
+              </View>
+            </View>
+          ) : null}
           {!closedDay ? (['morning', 'afternoon', 'evening'] as const).map((period) => grouped[period].length > 0 && (
             <View key={period}>
               <Text style={styles.period}>{period.charAt(0).toUpperCase() + period.slice(1)}</Text>
@@ -395,6 +659,9 @@ export default function SalonDetail() {
                         style={[styles.slot, disabled && styles.disabled, selected && styles.slotSelected]}
                         disabled={disabled}
                         onPress={() => setSelectedSlot(slot)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected, disabled }}
+                        accessibilityLabel={`${slotClock(slot.start_at)}, ${slot.label}`}
                       >
                         <Text style={[styles.slotTime, selected && styles.slotTextOn]}>{slotClock(slot.start_at)}</Text>
                         <Text style={[styles.slotLabel, selected && styles.slotTextOn]}>{slot.label}</Text>
@@ -415,12 +682,48 @@ export default function SalonDetail() {
 
       <View style={styles.bar}>
         <View style={styles.barCopy}>
-          <Text style={styles.barTitle} numberOfLines={1}>{selectedService ? selectedService.name : 'Choose a service'}</Text>
-          <Text style={styles.barSub} numberOfLines={1}>{selectedSlot ? barWhen(selectedSlot.start_at) : selectedService ? 'Choose a time' : 'Then pick a time'}</Text>
+          <Text style={styles.barTitle} numberOfLines={1}>{selectedService ? selectedService.name : t('salon.chooseService')}</Text>
+          <Text style={styles.barSub} numberOfLines={1}>
+            {effectiveMode === 'queue'
+              ? (acceptJoins ? (selectedService ? t('salon.readyBar') : t('salon.thenJoin')) : t('salon.pausedBar'))
+              : (selectedSlot ? barWhen(selectedSlot.start_at) : selectedService ? t('salon.chooseTime') : t('salon.thenPickTime'))}
+          </Text>
         </View>
-        <TouchableOpacity style={[styles.bookPill, !(selectedService && selectedSlot) && styles.disabled]} disabled={!(selectedService && selectedSlot)} onPress={() => { setSheetError(''); setShowSheet(true); }} accessibilityRole="button">
-          <Text style={styles.btnText}>{selectedService && selectedSlot ? `Book · ₹${selectedService.price_inr}` : 'Book'}</Text>
-        </TouchableOpacity>
+        {effectiveMode === 'queue' ? (
+          <TouchableOpacity
+            style={[styles.bookPill, (!selectedService || !acceptJoins) && styles.disabled]}
+            disabled={!selectedService || !acceptJoins}
+            onPress={openJoinSheet}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !selectedService || !acceptJoins }}
+            accessibilityLabel={selectedService ? `${t('salon.joinCta')} · ${selectedService.name}` : t('salon.joinCta')}
+          >
+            <Text style={styles.btnText}>{t('salon.joinCta')}</Text>
+          </TouchableOpacity>
+        ) : (
+          <TouchableOpacity
+            style={[styles.bookPill, (!(selectedService && selectedSlot) || !canBook) && styles.disabled]}
+            disabled={!(selectedService && selectedSlot) || !canBook}
+            onPress={() => { setSheetError(''); setShowSheet(true); }}
+            accessibilityRole="button"
+            accessibilityState={{ disabled: !(selectedService && selectedSlot) || !canBook }}
+            accessibilityLabel={
+              !canBook
+                ? t('salon.comingSoon')
+                : selectedService && selectedSlot
+                  ? t('salon.bookPrice', { price: selectedService.price_inr })
+                  : t('salon.bookCta')
+            }
+          >
+            <Text style={styles.btnText}>
+              {!canBook
+                ? t('salon.comingSoon')
+                : selectedService && selectedSlot
+                  ? t('salon.bookPrice', { price: selectedService.price_inr })
+                  : t('salon.bookCta')}
+            </Text>
+          </TouchableOpacity>
+        )}
       </View>
 
       <Modal visible={showSheet} transparent animationType="slide" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={() => { Keyboard.dismiss(); setShowSheet(false); }}>
@@ -458,9 +761,22 @@ export default function SalonDetail() {
                   </View>
                 ))}
               </View>
-              {paymentsEnabled ? null : <Text style={styles.payNote}>Pay at the salon when you arrive.</Text>}
+              <View style={styles.promiseBox}>
+                <Text style={styles.promiseTitle}>{paymentsEnabled ? 'Choose how to pay' : 'Pay at the salon'}</Text>
+                <Text style={styles.payNote}>
+                  {paymentsEnabled
+                    ? 'Online pay holds the chair for 20 minutes. Pay at salon means you settle when you arrive.'
+                    : 'Payment is due at the salon when you arrive. No online payment is collected for this booking.'}
+                </Text>
+                <Text style={styles.payNote}>
+                  After booking you get a reference to show at the chair. Spalon does not send SMS or email reminders yet.
+                </Text>
+                <Text style={styles.payNote}>
+                  Cancel or reschedule any time before the visit starts. Paid cancellations go to manual refund review; refunds are not automatic.
+                </Text>
+              </View>
               {Platform.OS === 'web' ? (
-                <TouchableOpacity style={styles.googleBtn} onPress={continueWithGoogle}>
+                <TouchableOpacity style={styles.googleBtn} onPress={continueWithGoogle} accessibilityRole="button" accessibilityLabel="Continue with Google">
                   <Text style={styles.googleText}>Continue with Google</Text>
                 </TouchableOpacity>
               ) : null}
@@ -475,6 +791,7 @@ export default function SalonDetail() {
                 returnKeyType="next"
                 blurOnSubmit={false}
                 onSubmitEditing={() => phoneRef.current?.focus()}
+                accessibilityLabel="Your name"
               />
               <Text style={styles.fieldLabel}>Phone number</Text>
               <TextInput
@@ -488,17 +805,31 @@ export default function SalonDetail() {
                 inputMode="numeric"
                 maxLength={10}
                 inputAccessoryViewID={Platform.OS === 'ios' ? phoneAccessoryId : undefined}
+                accessibilityLabel="Phone number"
               />
               {paymentsEnabled ? (
                 <View style={styles.payRow}>
                   {(['at_salon', 'online'] as const).map((mode) => (
-                    <TouchableOpacity key={mode} style={[styles.chip, paymentMode === mode && styles.chipActive]} onPress={() => setPaymentMode(mode)}>
+                    <TouchableOpacity
+                      key={mode}
+                      style={[styles.chip, paymentMode === mode && styles.chipActive]}
+                      onPress={() => setPaymentMode(mode)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: paymentMode === mode }}
+                      accessibilityLabel={mode === 'at_salon' ? 'Pay at salon' : 'Pay online'}
+                    >
                       <Text style={[styles.chipText, paymentMode === mode && styles.chipTextActive]}>{mode === 'at_salon' ? 'Pay at salon' : 'Pay online'}</Text>
                     </TouchableOpacity>
                   ))}
                 </View>
               ) : null}
-              <TouchableOpacity style={[styles.btn, styles.sheetBtn, busy && styles.disabled]} disabled={busy} onPress={book}>
+              <TouchableOpacity
+                style={[styles.btn, styles.sheetBtn, busy && styles.disabled]}
+                disabled={busy}
+                onPress={book}
+                accessibilityRole="button"
+                accessibilityLabel="Confirm booking"
+              >
                 <Text style={styles.btnText}>{busy ? 'Booking…' : 'Confirm booking'}</Text>
               </TouchableOpacity>
             </ScrollView>
@@ -514,35 +845,160 @@ export default function SalonDetail() {
           </InputAccessoryView>
         ) : null}
       </Modal>
+
+      <Modal visible={showJoinSheet} transparent animationType="slide" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={() => { Keyboard.dismiss(); setShowJoinSheet(false); }}>
+        <View style={styles.sheetBg}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => {
+              if (keyboardHeight > 0) Keyboard.dismiss();
+              else setShowJoinSheet(false);
+            }}
+          />
+          <View style={[styles.sheet, { marginBottom: keyboardHeight, paddingBottom: keyboardHeight > 0 ? 12 : 12 + insets.bottom }]}>
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="interactive"
+              bounces={false}
+              style={[styles.sheetScroll, { maxHeight: windowHeight - keyboardHeight - 24 }]}
+            >
+              <View style={styles.sheetHead}>
+                <Text style={styles.sheetTitle}>{t('salon.joinSheetTitle')}</Text>
+                <TouchableOpacity style={styles.sheetX} onPress={() => { Keyboard.dismiss(); setShowJoinSheet(false); }} accessibilityRole="button" accessibilityLabel="Close">
+                  <Ionicons name="close" size={22} color="#1E2C26" />
+                </TouchableOpacity>
+              </View>
+              <View style={styles.summary}>
+                {[
+                  { label: 'Salon', value: salon.name },
+                  { label: 'Service', value: selectedService ? `${selectedService.name} · ${selectedService.duration_min} min` : '' },
+                  { label: 'Wait', value: wait ? shortWaitLabel(wait) : '' },
+                  { label: 'Amount', value: selectedService ? `₹${selectedService.price_inr}` : '' },
+                ].filter((row) => row.value).map((row) => (
+                  <View key={row.label} style={styles.summaryRow}>
+                    <Text style={styles.summaryLabel}>{row.label}</Text>
+                    <Text style={[styles.summaryValue, row.label === 'Amount' && styles.summaryMoney]}>{row.value}</Text>
+                  </View>
+                ))}
+              </View>
+              <View style={styles.promiseBox}>
+                <Text style={styles.promiseTitle}>{t('salon.payAtSalon')}</Text>
+                <Text style={styles.payNote}>
+                  {otpAuthEnabled ? t('salon.payNoteOtp') : t('salon.payNote')}
+                </Text>
+              </View>
+              <Banner message={sheetError} />
+              <Text style={styles.fieldLabel}>{t('salon.yourName')}</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="e.g. Aarav Sharma"
+                placeholderTextColor="#8A837A"
+                value={name}
+                onChangeText={setName}
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => phoneRef.current?.focus()}
+                accessibilityLabel={t('salon.yourName')}
+              />
+              <Text style={styles.fieldLabel}>{t('salon.phone')}</Text>
+              <TextInput
+                ref={phoneRef}
+                style={styles.input}
+                placeholder="10-digit mobile number"
+                placeholderTextColor="#8A837A"
+                value={phone}
+                onChangeText={(value) => { setPhone(value); setOtpSent(false); setDevCodeHint(''); }}
+                keyboardType="number-pad"
+                inputMode="numeric"
+                maxLength={10}
+                inputAccessoryViewID={Platform.OS === 'ios' ? phoneAccessoryId : undefined}
+                accessibilityLabel={t('salon.phone')}
+              />
+              {otpAuthEnabled && otpSent ? (
+                <>
+                  <Text style={styles.fieldLabel}>{t('salon.smsCode')}</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="6-digit code"
+                    placeholderTextColor="#8A837A"
+                    value={otpCode}
+                    onChangeText={setOtpCode}
+                    keyboardType="number-pad"
+                    inputMode="numeric"
+                    maxLength={8}
+                    accessibilityLabel={t('salon.smsCode')}
+                  />
+                  {devCodeHint ? <Text style={styles.devHint}>{t('salon.localCode', { code: devCodeHint })}</Text> : null}
+                  <TouchableOpacity onPress={sendJoinOtp} disabled={busy} accessibilityRole="button" accessibilityLabel={t('salon.resend')}>
+                    <Text style={styles.link}>{t('salon.resend')}</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.btn, styles.sheetBtn, busy && styles.disabled]}
+                disabled={busy}
+                onPress={joinQueue}
+                accessibilityRole="button"
+                accessibilityLabel={otpAuthEnabled && !otpSent ? t('salon.sendCode') : t('salon.verifyJoin')}
+              >
+                <Text style={styles.btnText}>
+                  {busy
+                    ? (otpAuthEnabled && !otpSent ? t('salon.sending') : t('salon.joining'))
+                    : otpAuthEnabled && !otpSent
+                      ? t('salon.sendCode')
+                      : otpAuthEnabled
+                        ? t('salon.verifyJoin')
+                        : t('salon.joinCta')}
+                </Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  photo: { width: '100%', height: 220, backgroundColor: '#D5E6D8' },
+  photo: { width: '100%', height: 260, backgroundColor: '#D5E6D8' },
   back: { position: 'absolute', top: 12, left: 12, backgroundColor: 'rgba(30,44,38,0.72)', borderRadius: 22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   heart: { position: 'absolute', top: 12, right: 12, backgroundColor: 'rgba(30,44,38,0.72)', borderRadius: 22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  content: { paddingHorizontal: 20, paddingTop: 20 },
+  content: { paddingHorizontal: 20, paddingTop: 24, paddingBottom: 8, backgroundColor: '#FFFEFB', borderTopLeftRadius: 26, borderTopRightRadius: 26, marginTop: -22 },
+  salonInfoCard: { backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 22, padding: 12 },
   nameRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  name: { flex: 1, fontSize: 28, fontFamily: font.bold, color: '#1E2C26', lineHeight: 34 },
-  share: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#EBE3D6', alignItems: 'center', justifyContent: 'center' },
-  ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#D5E6D8', borderRadius: 16, paddingHorizontal: 10, minHeight: 36 },
+  name: { flex: 1, fontSize: 29, fontFamily: font.extrabold, color: '#1E2C26', lineHeight: 35, letterSpacing: -0.8 },
+  share: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center' },
+  ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F4E0C8', borderRadius: 16, paddingHorizontal: 10, minHeight: 36 },
   ratingText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 14 },
-  tagline: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, fontSize: 15 },
-  statusBlock: { marginTop: 16 },
+  tagline: { color: '#5E5952', marginTop: 4, fontFamily: font.regular, fontSize: 14 },
+  bookingNotice: { color: '#5E5952', fontFamily: font.medium, lineHeight: 20, marginTop: 8 },
+  modeRow: { flexDirection: 'row', gap: 8, marginTop: 18 },
+  modeChip: { flex: 1, minHeight: 44, borderRadius: 16, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent' },
+  modeChipOn: { backgroundColor: '#D5E6D8', borderColor: '#1E2C26' },
+  modeChipText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 14 },
+  modeChipTextOn: { color: '#1E2C26' },
+  waitPill: { alignSelf: 'flex-start', marginTop: 8, marginLeft: 16, borderRadius: 12, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 5 },
+  waitPillText: { fontFamily: font.semibold, fontSize: 12 },
+  langRow: { marginTop: 12, alignItems: 'flex-start' },
+  infoDivider: { height: 1, backgroundColor: '#E8E0D3', marginVertical: 8 },
+  availabilityInfo: { marginTop: 10 },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2F7D4A' },
   statusDotOff: { backgroundColor: '#8A837A' },
   statusText: { flex: 1, color: '#1E2C26', fontFamily: font.medium, fontSize: 15, lineHeight: 20 },
-  hoursLine: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, marginTop: 4, marginLeft: 16 },
-  placeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 10 },
-  address: { flex: 1, color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 20 },
+  hoursLine: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 3, marginLeft: 16 },
+  holidayLine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, marginLeft: 16 },
+  holidayText: { color: '#7A4A25', fontFamily: font.semibold, fontSize: 12 },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  addressRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
+  address: { flex: 1, color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
   meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular },
-  directions: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 44 },
-  directionsText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
-  facts: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  fact: { backgroundColor: '#fff', color: '#1E2C26', fontFamily: font.medium, fontSize: 13, borderRadius: 14, paddingHorizontal: 10, paddingVertical: 6, overflow: 'hidden' },
+  directions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 36, paddingHorizontal: 10, borderRadius: 12, backgroundColor: '#1E2C26' },
+  directionsText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 12 },
+  facts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
+  serviceCount: { color: '#5E5952', fontFamily: font.semibold, fontSize: 12, paddingHorizontal: 3 },
+  fact: { backgroundColor: '#F3EADF', color: '#1E2C26', fontFamily: font.medium, fontSize: 12, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 4, overflow: 'hidden' },
   steps: { flexDirection: 'row', marginTop: 16, gap: 8 },
   step: { flex: 1, minWidth: 0 },
   stepDot: { height: 4, borderRadius: 2, backgroundColor: '#E4D8C8', marginBottom: 6 },
@@ -553,17 +1009,27 @@ const styles = StyleSheet.create({
   googleBtn: { marginTop: 12, alignSelf: 'flex-start', borderWidth: 1.5, borderColor: '#1E2C26', borderRadius: 24, paddingVertical: 10, paddingHorizontal: 16 },
   googleText: { color: '#1E2C26', fontFamily: font.semibold },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  section: { fontSize: 18, fontFamily: font.semibold, marginTop: 18, marginBottom: 8, color: '#1E2C26' },
-  heading: { fontSize: 22, fontFamily: font.bold, marginTop: 28, marginBottom: 14, color: '#1E2C26' },
+  section: { fontSize: 18, fontFamily: font.bold, marginTop: 22, marginBottom: 8, color: '#1E2C26', letterSpacing: -0.2 },
+  heading: { fontSize: 23, fontFamily: font.extrabold, marginTop: 28, marginBottom: 14, color: '#1E2C26', letterSpacing: -0.5 },
+  dateHeading: { marginBottom: 4 },
+  dateHint: { color: '#777168', fontFamily: font.medium, fontSize: 12, marginBottom: 10 },
   dayScroll: { width: '100%', maxWidth: '100%', overflow: 'hidden', height: 78 },
   dayContent: { paddingRight: 4 },
-  dayCard: { width: 74, height: 72, borderRadius: 18, backgroundColor: '#EBE3D6', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  dayCard: { width: 74, height: 72, borderRadius: 20, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  holidayDayCard: { backgroundColor: colors.copperWash, borderColor: '#D8A474', borderWidth: 1 },
   dayCardOn: { backgroundColor: '#1E2C26' },
   dayTop: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 13, textAlign: 'center' },
   dayBottom: { fontFamily: font.medium, color: '#5E5952', fontSize: 12, marginTop: 2, textAlign: 'center' },
+  dayHoliday: { color: '#7A4A25', fontFamily: font.bold, fontSize: 10, marginTop: 1 },
+  dayHolidayOn: { color: '#F4E0C8' },
   dayTextOn: { color: '#F7F1E8' },
+  closedDayNotice: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.copperWash, borderWidth: 1, borderColor: '#E8CDAE', borderRadius: 18, padding: 14, marginTop: 4 },
+  closedDayIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#FFFEFB', alignItems: 'center', justifyContent: 'center' },
+  closedDayCopy: { flex: 1, minWidth: 0 },
+  closedDayTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 14 },
+  closedDayText: { color: '#5E5952', fontFamily: font.medium, fontSize: 12, lineHeight: 17, marginTop: 3 },
   prompt: { color: '#5E5952', marginTop: 16, fontFamily: font.regular, lineHeight: 20 },
-  service: { backgroundColor: '#fff', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 18, marginBottom: 12, borderWidth: 1.5, borderColor: 'transparent', flexDirection: 'row', alignItems: 'center', gap: 12 },
+  service: { backgroundColor: '#F7F4EE', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 20, marginBottom: 12, borderWidth: 1.5, borderColor: 'transparent', flexDirection: 'row', alignItems: 'center', gap: 12 },
   serviceOn: { backgroundColor: '#D5E6D8', borderColor: '#1E2C26' },
   serviceCopy: { flex: 1, minWidth: 0 },
   serviceName: { fontFamily: font.bold, color: '#1E2C26', fontSize: 16 },
@@ -575,37 +1041,40 @@ const styles = StyleSheet.create({
   period: { fontFamily: font.semibold, marginTop: 22, marginBottom: 10, color: '#5E5952', fontSize: 15 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -6 },
   slotWrap: { width: '33.33%', padding: 6 },
-  slot: { backgroundColor: '#EBE3D6', borderRadius: 16, minHeight: 72, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  slot: { backgroundColor: '#F3EADF', borderRadius: 18, minHeight: 72, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   slotSelected: { backgroundColor: '#1E2C26' },
   slotTime: { fontFamily: font.bold, color: '#1E2C26', fontSize: 14 },
   slotLabel: { fontSize: 12, color: '#5E5952', fontFamily: font.medium, marginTop: 2 },
   slotTextOn: { color: '#F7F1E8' },
   disabled: { opacity: 0.4 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#fff', borderTopWidth: 1, borderColor: '#E4D8C8' },
+  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#FFFEFB', borderTopWidth: 1, borderColor: '#E8E0D3' },
   barCopy: { flex: 1, minWidth: 0 },
   barTitle: { fontFamily: font.bold, color: '#1E2C26', fontSize: 16 },
   barSub: { fontFamily: font.regular, color: '#5E5952', fontSize: 13, marginTop: 2 },
-  bookPill: { flexShrink: 0, backgroundColor: '#1E2C26', paddingHorizontal: 18, minHeight: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
-  btn: { flexShrink: 0, backgroundColor: '#1E2C26', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 24, alignItems: 'center' },
+  bookPill: { flexShrink: 0, backgroundColor: '#1E2C26', paddingHorizontal: 20, minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  btn: { flexShrink: 0, backgroundColor: '#1E2C26', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 18, alignItems: 'center' },
   sheetBtn: { alignSelf: 'stretch', marginTop: 8, minHeight: 52, borderRadius: 28, justifyContent: 'center' },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold },
   sheetBg: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   sheetBackdrop: { flex: 1 },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 24, borderTopRightRadius: 24, paddingHorizontal: 20, paddingTop: 18 },
+  sheet: { backgroundColor: '#FFFEFB', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 18 },
   sheetScroll: { flexGrow: 0, flexShrink: 0 },
   accessory: { backgroundColor: '#EBE3D6', borderTopWidth: 1, borderTopColor: '#E4D8C8', paddingHorizontal: 16, paddingVertical: 10, alignItems: 'flex-end' },
   accessoryText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },
   sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 },
   sheetTitle: { flex: 1, fontSize: 22, fontFamily: font.bold, color: '#1E2C26' },
   sheetX: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  summary: { backgroundColor: '#F7F1E8', borderRadius: 16, paddingVertical: 6, paddingHorizontal: 14, marginBottom: 12 },
+  summary: { backgroundColor: '#F3EADF', borderRadius: 18, paddingVertical: 6, paddingHorizontal: 14, marginBottom: 12 },
   summaryRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16, paddingVertical: 10 },
   summaryLabel: { color: '#5E5952', fontFamily: font.medium, fontSize: 14 },
   summaryValue: { flex: 1, textAlign: 'right', color: '#1E2C26', fontFamily: font.semibold, fontSize: 14, lineHeight: 20 },
   summaryMoney: { color: colors.copper },
-  payNote: { color: '#5E5952', fontFamily: font.regular, marginBottom: 14, lineHeight: 20 },
+  promiseBox: { backgroundColor: '#F4E0C8', borderRadius: 16, padding: 12, marginBottom: 12 },
+  promiseTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 4 },
+  payNote: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8, lineHeight: 20 },
   fieldLabel: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15, marginBottom: 8, marginTop: 8 },
-  input: { backgroundColor: '#EBE3D6', borderRadius: 16, paddingHorizontal: 16, minHeight: 52, marginBottom: 12, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  input: { backgroundColor: '#F3EADF', borderRadius: 16, paddingHorizontal: 16, minHeight: 52, marginBottom: 12, fontFamily: font.regular, color: '#1E2C26', fontSize: 16, borderWidth: 1, borderColor: '#E8E0D3' },
   payRow: { flexDirection: 'row', marginBottom: 12 },
-  link: { color: '#1E2C26', fontFamily: font.semibold },
+  link: { color: '#1E2C26', fontFamily: font.semibold, marginBottom: 10 },
+  devHint: { color: '#9A5724', fontFamily: font.medium, fontSize: 13, marginBottom: 8 },
 });

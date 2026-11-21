@@ -8,7 +8,7 @@ import { api } from '../../lib/api';
 import { saveSecret } from '../../lib/session';
 import { font } from '../../lib/theme';
 import { Banner } from '../../components/Banner';
-import { PageHeader } from '../../components/PageHeader';
+import { ScreenHeader } from '../../components/ScreenHeader';
 import {
   clearRememberedSalon,
   destinationAfterGoogle,
@@ -67,7 +67,7 @@ export default function GoogleCallback() {
 
   return (
     <SafeAreaView style={styles.container}>
-      <PageHeader title="Sign in" onBack={() => router.replace(backTo || '/')} />
+      <ScreenHeader title="Sign in" onBack={() => router.replace(backTo || '/')} fallback="/" />
       {error ? (
         <View style={styles.box}>
           <Banner message={error} />

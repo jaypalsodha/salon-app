@@ -1,11 +1,13 @@
 from fastapi import APIRouter, Depends, HTTPException
 from datetime import datetime, timedelta
 from app.database import db, parse_object_id
+from app.config import settings
 from app.routers.auth import get_current_owner
 from app.routers.bookings import (
     DUPLICATE_KEY_ERRORS,
     as_utc_naive,
     assert_bookable,
+    assert_walk_in_bookable,
     generate_reference,
     held_starts,
     public_booking,
@@ -15,6 +17,8 @@ from app.routers.bookings import (
 from app.routers.salons import DEFAULT_PHOTO
 from app.models import RescheduleCreate, SalonCreate, StaffAssign, StaffUpdate, WalkInCreate
 from app.timeutil import IST, block_starts, iso_z, utcnow, week_hours
+from app.timeutil import to_ist
+from app.staffing import available_capacity, staff_on_leave
 
 router = APIRouter()
 
@@ -38,18 +42,36 @@ async def owner_me(owner=Depends(get_current_owner)):
                 "close_time": found.get("close_time"),
                 "hours": week_hours(found),
                 "photo_url": found.get("photo_url") or "",
+                "is_active": bool(found.get("is_active")),
+                "review_status": found.get("review_status", "approved" if found.get("is_active") else "pending"),
+                "review_note": found.get("review_note"),
                 "services": found.get("services") or [],
                 "staff": [
-                    {"id": person.get("id"), "name": person.get("name")}
+                    {
+                        "id": person.get("id"),
+                        "name": person.get("name"),
+                        "leaves": person.get("leaves") or [],
+                    }
                     for person in (found.get("staff") or [])
                     if person.get("id") and person.get("name")
                 ],
             }
-    return {"name": owner.get("name"), "email": owner.get("email"), "salon": salon}
+    return {
+        "name": owner.get("name"),
+        "email": owner.get("email"),
+        "is_admin": bool(owner.get("is_admin")),
+        "salon": salon,
+    }
 
 
 @router.put("/owner/salon")
 async def update_salon(data: SalonCreate, owner=Depends(get_current_owner)):
+    if (
+        not owner.get("salon_id")
+        and not settings.ALLOW_SALON_SELF_SIGNUP
+        and not owner.get("salon_invited")
+    ):
+        raise HTTPException(status_code=403, detail="Salon registration is currently invitation-only")
     salon_data = data.model_dump()
     if salon_data.get("hours"):
         ordered = week_hours(salon_data)
@@ -62,17 +84,30 @@ async def update_salon(data: SalonCreate, owner=Depends(get_current_owner)):
         if not owner.get("salon_id"):
             salon_data["hours"] = week_hours(salon_data)
     salon_data["owner_id"] = str(owner["_id"])
-    salon_data["is_active"] = True
     salon_data["is_demo"] = bool(owner.get("is_demo", False))
     if not salon_data.get("photo_url"):
         salon_data["photo_url"] = DEFAULT_PHOTO
 
     if owner.get("salon_id"):
+        existing = await db.salons.find_one({"_id": parse_object_id(owner["salon_id"])})
+        if not existing:
+            raise HTTPException(404, "Salon not found")
+        review_status = existing.get("review_status")
+        if review_status == "rejected":
+            review_status = "pending"
+            salon_data["review_note"] = None
+        if not review_status:
+            review_status = "approved" if existing.get("is_active") else "pending"
+        salon_data["review_status"] = review_status
+        salon_data["is_active"] = bool(existing.get("is_active")) and review_status == "approved"
         await db.salons.update_one({"_id": parse_object_id(owner["salon_id"])}, {"$set": salon_data})
         salon_id = owner["salon_id"]
     else:
         salon_data["rating_sum"] = 0
         salon_data["rating_count"] = 0
+        salon_data["created_at"] = utcnow()
+        salon_data["is_active"] = settings.SALON_AUTO_APPROVE
+        salon_data["review_status"] = "approved" if settings.SALON_AUTO_APPROVE else "pending"
         result = await db.salons.insert_one(salon_data)
         salon_id = str(result.inserted_id)
         await db.owners.update_one({"_id": owner["_id"]}, {"$set": {"salon_id": salon_id}})
@@ -84,7 +119,7 @@ async def update_salon(data: SalonCreate, owner=Depends(get_current_owner)):
 async def update_staff(data: StaffUpdate, owner=Depends(get_current_owner)):
     if not owner.get("salon_id"):
         raise HTTPException(400, "Add your salon before adding people")
-    staff = [{"id": person.id, "name": person.name} for person in data.staff]
+    staff = [person.model_dump(mode="json") for person in data.staff]
     result = await db.salons.update_one(
         {"_id": parse_object_id(owner["salon_id"])},
         {"$set": {"staff": staff}},
@@ -95,10 +130,13 @@ async def update_staff(data: StaffUpdate, owner=Depends(get_current_owner)):
 
 
 @router.get("/owner/bookings")
-async def owner_bookings(date: str = None, owner=Depends(get_current_owner)):
+async def owner_bookings(date: str = None, month: str = None, owner=Depends(get_current_owner)):
     if not owner.get("salon_id"):
         return []
+    if date and month:
+        raise HTTPException(400, "Pass date or month, not both")
     query = {"salon_id": owner["salon_id"]}
+    limit = 500
     if date:
         try:
             target = datetime.strptime(date, "%Y-%m-%d").date()
@@ -106,7 +144,22 @@ async def owner_bookings(date: str = None, owner=Depends(get_current_owner)):
             raise HTTPException(400, "Invalid date")
         start_ist = datetime(target.year, target.month, target.day, tzinfo=IST)
         query["start_at"] = {"$gte": as_utc_naive(start_ist), "$lt": as_utc_naive(start_ist + timedelta(days=1))}
-    bookings = await db.bookings.find(query).sort("start_at", 1).to_list(500)
+    elif month:
+        try:
+            year_s, month_s = month.split("-")
+            year, month_n = int(year_s), int(month_s)
+            if month_n < 1 or month_n > 12 or len(year_s) != 4:
+                raise ValueError("bad month")
+            start_ist = datetime(year, month_n, 1, tzinfo=IST)
+        except Exception:
+            raise HTTPException(400, "Invalid month")
+        if month_n == 12:
+            end_ist = datetime(year + 1, 1, 1, tzinfo=IST)
+        else:
+            end_ist = datetime(year, month_n + 1, 1, tzinfo=IST)
+        query["start_at"] = {"$gte": as_utc_naive(start_ist), "$lt": as_utc_naive(end_ist)}
+        limit = 2000
+    bookings = await db.bookings.find(query).sort("start_at", 1).to_list(limit)
     return [public_booking(booking) for booking in bookings]
 
 
@@ -121,18 +174,20 @@ async def create_walk_in(data: WalkInCreate, owner=Depends(get_current_owner)):
     if not service:
         raise HTTPException(400, "Invalid service")
 
+    start = as_utc_naive(data.start_at)
     staff_id = (data.staff_id or "").strip()
     staff_name = None
     if staff_id:
         match = next((person for person in salon.get("staff") or [] if person.get("id") == staff_id), None)
         if not match or not match.get("name"):
             raise HTTPException(400, "Choose someone who works here")
+        if staff_on_leave(match, to_ist(start).date()):
+            raise HTTPException(400, "That team member is on leave for this date")
         staff_name = match["name"]
 
-    start = as_utc_naive(data.start_at)
     blocks = block_starts(start, service["duration_min"])
-    assert_bookable(start, blocks, salon)
-    await reserve_blocks(owner["salon_id"], blocks, salon["chairs"])
+    assert_walk_in_bookable(start, blocks, salon)
+    await reserve_blocks(owner["salon_id"], blocks, available_capacity(salon, to_ist(start).date()))
 
     now = utcnow()
     user = await db.users.find_one({"phone": data.customer_phone, "deleted_at": None})
@@ -193,10 +248,14 @@ async def mark_done(booking_id: str, owner=Depends(get_current_owner)):
         raise HTTPException(400, "Cannot mark done before start time")
     if booking["status"] not in ("confirmed",):
         raise HTTPException(400, "Cannot mark this booking done")
-    await db.bookings.update_one(
-        {"_id": booking["_id"]},
+    result = await db.bookings.update_one(
+        {"_id": booking["_id"], "status": "confirmed"},
         {"$set": {"status": "done", "updated_at": utcnow()}},
     )
+    if result.matched_count == 0:
+        raise HTTPException(400, "Cannot mark this booking done")
+    # Free the chair so another walk-in can use this slot.
+    await release_blocks(booking["salon_id"], held_starts(booking))
     return {"ok": True}
 
 
@@ -236,7 +295,7 @@ async def reschedule_owner_booking(booking_id: str, data: RescheduleCreate, owne
     old_set = set(old_blocks)
     new_set = set(new_blocks)
     fresh = [start for start in new_blocks if start not in old_set]
-    await reserve_blocks(booking["salon_id"], fresh, salon["chairs"])
+    await reserve_blocks(booking["salon_id"], fresh, available_capacity(salon, to_ist(new_start).date()))
     result = await db.bookings.update_one(
         {"_id": booking["_id"], "status": "confirmed"},
         {"$set": {"start_at": new_start, "slot_starts": new_blocks, "updated_at": utcnow()}},
@@ -264,6 +323,8 @@ async def assign_staff(booking_id: str, data: StaffAssign, owner=Depends(get_cur
     match = next((person for person in salon.get("staff") or [] if person.get("id") == staff_id), None)
     if not match or not match.get("name"):
         raise HTTPException(400, "Choose someone who works here")
+    if staff_on_leave(match, to_ist(booking["start_at"]).date()):
+        raise HTTPException(400, "That team member is on leave for this date")
     await db.bookings.update_one(
         {"_id": booking["_id"]},
         {"$set": {"staff_id": staff_id, "staff_name": match["name"], "updated_at": utcnow()}},

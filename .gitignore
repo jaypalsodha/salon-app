@@ -14,3 +14,8 @@
 
 backend/.data/
 backend/data/login_lockouts.json
+
+# Local Playwright MCP dumps and ad-hoc UI screenshots
+.playwright-mcp/
+/money-*.png
+/settings-*.png

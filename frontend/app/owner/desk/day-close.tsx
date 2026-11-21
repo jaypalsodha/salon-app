@@ -1,0 +1,670 @@
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { useFocusEffect, useRouter } from 'expo-router';
+import { useScreenHeader } from '../../../lib/screenHeader';
+import { api, bearer } from '../../../lib/api';
+import { font } from '../../../lib/theme';
+import { istDateString } from '../../../lib/time';
+import {
+  asStaff,
+  buildDayReport,
+  buildMonthCalendar,
+  buildMonthDayRows,
+  deskClock,
+  inr,
+  inrShort,
+  isMoneyDue,
+  isPaymentTaken,
+  istMonthString,
+  monthLabel,
+  shiftMonth,
+  type SalonDesk,
+} from '../../../lib/ownerDesk';
+import { buildMonthCsv, buildMonthPdfBytes, buildMonthPdfHtml, monthExportBasename } from '../../../lib/moneyExport';
+import { saveHtmlPdfExport, savePdfBytes, saveTextExport } from '../../../lib/saveExport';
+import { Banner } from '../../../components/Banner';
+import { ChipRow } from '../../../components/ChipRow';
+import { OwnerDateTimeField } from '../../../components/OwnerDateTimeField';
+import { ScreenHeader } from '../../../components/ScreenHeader';
+
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+function WebMonthInput({ value, max, onChange }: { value: string; max: string; onChange: (value: string) => void }) {
+  return createElement('input', {
+    type: 'month',
+    value,
+    max,
+    'aria-label': 'Choose month',
+    onChange: (event: ChangeEvent<HTMLInputElement>) => onChange(event.currentTarget.value),
+    style: {
+      position: 'absolute',
+      inset: 0,
+      width: '100%',
+      height: '100%',
+      opacity: 0,
+      cursor: 'pointer',
+      zIndex: 1,
+      border: 'none',
+      background: 'transparent',
+    } as CSSProperties,
+  });
+}
+
+type RangeMode = 'day' | 'month';
+
+/**
+ * Day close = end-of-day cash check, past days, and any past/current month totals.
+ * Big number first. Details below.
+ */
+export default function DayClose() {
+  const router = useRouter();
+  const todayDate = istDateString(new Date());
+  const thisMonth = istMonthString(new Date());
+  const [range, setRange] = useState<RangeMode>('day');
+  const [date, setDate] = useState(todayDate);
+  const [monthKey, setMonthKey] = useState(thisMonth);
+  const [bookings, setBookings] = useState<any[]>([]);
+  const [salonName, setSalonName] = useState('');
+  const [salon, setSalon] = useState<Pick<SalonDesk, 'id' | 'staff'> | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [moneyOnly, setMoneyOnly] = useState(false);
+  const [busyId, setBusyId] = useState('');
+  const [exporting, setExporting] = useState<'csv' | 'pdf' | ''>('');
+  const request = useRef(0);
+  useScreenHeader({ headerShown: false, title: 'Money', headerTitle: 'Money' });
+
+  const hasTeam = Boolean(salon && salon.staff.length > 0);
+  const isDay = range === 'day';
+  const isToday = isDay && date === todayDate;
+  const isThisMonth = !isDay && monthKey === thisMonth;
+  const activeMonthLabel = monthLabel(monthKey);
+
+  const load = useCallback(async () => {
+    const ticket = ++request.current;
+    const { token, headers } = await bearer('owner_token');
+    if (!token) {
+      router.replace('/owner/login');
+      return;
+    }
+    const query = range === 'day' ? `date=${date}` : `month=${monthKey}`;
+    const [res, me] = await Promise.all([
+      api<any[]>(`/api/owner/bookings?${query}`, { headers }),
+      api<{ salon?: { id?: string; name?: string; staff?: unknown } }>('/api/owner/me', { headers }),
+    ]);
+    if (ticket !== request.current) return;
+    if (res.status === 401 || me.status === 401) {
+      router.replace('/owner/login');
+      return;
+    }
+    if (!res.ok || !me.ok) {
+      setError(!res.ok ? res.error : me.error);
+      setLoading(false);
+      return;
+    }
+    if (!Array.isArray(res.data) || !me.data || typeof me.data !== 'object') {
+      setError('The server sent an unexpected response. Try again.');
+      setLoading(false);
+      return;
+    }
+    setError('');
+    const found = me.data.salon;
+    setSalonName(found?.name || '');
+    setSalon(found?.id ? { id: found.id, staff: asStaff(found.staff) } : null);
+    setBookings(Array.isArray(res.data) ? res.data : []);
+    setLoading(false);
+  }, [router, date, range, monthKey]);
+
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  const collect = async (id: string) => {
+    setBusyId(id);
+    const { headers } = await bearer('owner_token');
+    const res = await api(`/api/owner/bookings/${id}/collect`, { method: 'POST', headers });
+    setBusyId('');
+    if (!res.ok) {
+      setError(res.error);
+      setNotice('');
+      return;
+    }
+    setError('');
+    setNotice('Money recorded · Taken updated above');
+    await load();
+  };
+
+  useEffect(() => {
+    if (!notice) return undefined;
+    const timer = setTimeout(() => setNotice(''), 3200);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  const dayReport = useMemo(
+    () => buildDayReport(bookings, salon?.staff || []),
+    [bookings, salon?.staff],
+  );
+  const monthDays = useMemo(() => (isDay ? [] : buildMonthDayRows(bookings)), [bookings, isDay]);
+  const monthWeeks = useMemo(
+    () => (isDay ? [] : buildMonthCalendar(monthKey, bookings, todayDate)),
+    [bookings, isDay, monthKey, todayDate],
+  );
+
+  const visible = bookings
+    .slice()
+    .sort((a, b) => new Date(a.start_at).getTime() - new Date(b.start_at).getTime())
+    .filter((booking) => booking.status !== 'cancelled');
+
+  const unpaid = visible.filter((booking) => isMoneyDue(booking));
+  const finished = visible.filter((booking) => booking.status === 'done' || booking.status === 'no_show');
+  const list = moneyOnly ? unpaid : finished;
+
+  const changeDate = (nextDate: string) => {
+    if (nextDate > todayDate) return;
+    setRange('day');
+    setDate(nextDate);
+    setBookings([]);
+    setMoneyOnly(false);
+    setNotice('');
+    setLoading(true);
+  };
+
+  const shiftDate = (daysDelta: number) => {
+    const base = new Date(`${date}T12:00:00+05:30`);
+    base.setDate(base.getDate() + daysDelta);
+    changeDate(istDateString(base));
+  };
+
+  const selectRange = (next: RangeMode) => {
+    if (next === range) return;
+    setRange(next);
+    setBookings([]);
+    setMoneyOnly(false);
+    setNotice('');
+    setError('');
+    setLoading(true);
+    if (next === 'day' && !date) setDate(todayDate);
+    if (next === 'month') setMonthKey(thisMonth);
+  };
+
+  const changeMonth = (nextMonth: string) => {
+    if (nextMonth > thisMonth) return;
+    setRange('month');
+    setMonthKey(nextMonth);
+    setBookings([]);
+    setMoneyOnly(false);
+    setNotice('');
+    setLoading(true);
+  };
+
+  const shiftMonthKey = (delta: number) => {
+    changeMonth(shiftMonth(monthKey, delta));
+  };
+
+  const openDay = (day: string) => {
+    changeDate(day);
+  };
+
+  const exportPayload = useMemo(() => ({
+    salonName,
+    monthKey,
+    bookings,
+    staff: salon?.staff || [],
+  }), [salonName, monthKey, bookings, salon?.staff]);
+
+  const exportMonth = async (kind: 'csv' | 'pdf') => {
+    if (exporting) return;
+    setExporting(kind);
+    setError('');
+    try {
+      const base = monthExportBasename(monthKey, salonName);
+      if (kind === 'csv') {
+        await saveTextExport(`${base}.csv`, buildMonthCsv(exportPayload), 'text/csv;charset=utf-8');
+        setNotice(Platform.OS === 'web' ? 'CSV downloaded' : 'CSV ready to share');
+      } else if (Platform.OS === 'web') {
+        await savePdfBytes(`${base}.pdf`, await buildMonthPdfBytes(exportPayload));
+        setNotice('PDF downloaded');
+      } else {
+        await saveHtmlPdfExport(`${base}.pdf`, buildMonthPdfHtml(exportPayload));
+        setNotice('PDF ready to share');
+      }
+    } catch (err) {
+      setNotice('');
+      setError(err instanceof Error ? err.message : 'Could not export this month');
+    } finally {
+      setExporting('');
+    }
+  };
+
+  const takenLabel = isDay
+    ? (isToday ? 'Taken today' : 'Taken this day')
+    : (isThisMonth ? 'Taken this month' : `Taken · ${activeMonthLabel}`);
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
+        contentContainerStyle={styles.pageContent}
+      >
+        <ScreenHeader
+          padded={false}
+          showBack={false}
+          markSize={28}
+          kicker={isDay ? 'DAY TOTAL' : 'MONTH TOTAL'}
+          title="Money"
+          subtitle={salonName || undefined}
+        />
+
+        <View style={styles.rangeRow}>
+          <ChipRow inset={false}>
+            {([
+              { id: 'day' as const, label: 'Day' },
+              { id: 'month' as const, label: 'Month' },
+            ]).map((chip) => (
+              <TouchableOpacity
+                key={chip.id}
+                style={[styles.rangeChip, range === chip.id && styles.rangeChipOn]}
+                onPress={() => selectRange(chip.id)}
+                accessibilityRole="button"
+                accessibilityState={{ selected: range === chip.id }}
+              >
+                <Text style={[styles.rangeChipText, range === chip.id && styles.rangeChipTextOn]}>{chip.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </ChipRow>
+        </View>
+
+        {isDay ? (
+          <View style={styles.datePickerRow}>
+            <TouchableOpacity style={styles.dayNav} onPress={() => shiftDate(-1)} accessibilityLabel="Previous day">
+              <Ionicons name="chevron-back" size={20} color="#1E2C26" />
+            </TouchableOpacity>
+            <OwnerDateTimeField mode="date" value={date} onChange={changeDate} placeholder="Choose date" compact style={styles.datePicker} />
+            <TouchableOpacity
+              style={[styles.dayNav, date >= todayDate && styles.dayNavDisabled]}
+              onPress={() => shiftDate(1)}
+              disabled={date >= todayDate}
+              accessibilityLabel="Next day"
+            >
+              <Ionicons name="chevron-forward" size={20} color={date >= todayDate ? '#B0A89E' : '#1E2C26'} />
+            </TouchableOpacity>
+            {!isToday ? (
+              <TouchableOpacity style={styles.todayButton} onPress={() => changeDate(todayDate)}>
+                <Text style={styles.todayButtonText}>Today</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : (
+          <View style={styles.datePickerRow}>
+            <TouchableOpacity style={styles.dayNav} onPress={() => shiftMonthKey(-1)} accessibilityLabel="Previous month">
+              <Ionicons name="chevron-back" size={20} color="#1E2C26" />
+            </TouchableOpacity>
+            <View style={[styles.monthBanner, Platform.OS === 'web' && styles.monthBannerWeb]}>
+              <Text style={styles.monthBannerText} numberOfLines={1}>{activeMonthLabel}</Text>
+              {Platform.OS === 'web' ? (
+                <>
+                  <Ionicons name="calendar-outline" size={20} color="#1E2C26" />
+                  <WebMonthInput value={monthKey} max={thisMonth} onChange={changeMonth} />
+                </>
+              ) : null}
+            </View>
+            <TouchableOpacity
+              style={[styles.dayNav, monthKey >= thisMonth && styles.dayNavDisabled]}
+              onPress={() => shiftMonthKey(1)}
+              disabled={monthKey >= thisMonth}
+              accessibilityLabel="Next month"
+            >
+              <Ionicons name="chevron-forward" size={20} color={monthKey >= thisMonth ? '#B0A89E' : '#1E2C26'} />
+            </TouchableOpacity>
+            {!isThisMonth ? (
+              <TouchableOpacity style={styles.todayButton} onPress={() => changeMonth(thisMonth)}>
+                <Text style={styles.todayButtonText}>This month</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        )}
+
+        <Banner message={error} />
+        <Banner message={notice} tone="success" />
+        {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 20 }} /> : null}
+
+        {!loading && !isDay ? (
+          <View style={styles.exportRow}>
+            <TouchableOpacity
+              style={[styles.exportBtn, Boolean(exporting) && styles.exportBtnDisabled]}
+              disabled={Boolean(exporting)}
+              onPress={() => exportMonth('csv')}
+              accessibilityRole="button"
+              accessibilityLabel="Export CSV"
+            >
+              <Ionicons name="download-outline" size={18} color="#1E2C26" />
+              <Text style={styles.exportBtnText}>{exporting === 'csv' ? 'CSV…' : 'Export CSV'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.exportBtn, styles.exportBtnPrimary, Boolean(exporting) && styles.exportBtnDisabled]}
+              disabled={Boolean(exporting)}
+              onPress={() => exportMonth('pdf')}
+              accessibilityRole="button"
+              accessibilityLabel="Export PDF"
+            >
+              <Ionicons name="document-text-outline" size={18} color="#F7F1E8" />
+              <Text style={styles.exportBtnTextOn}>{exporting === 'pdf' ? 'PDF…' : 'Export PDF'}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {!loading ? (
+          <View style={styles.poster}>
+            <Text style={styles.posterLabel}>{takenLabel}</Text>
+            <Text style={styles.posterAmount}>{inr(dayReport.taken)}</Text>
+            <Text style={styles.posterSplit}>
+              At salon {inr(dayReport.atSalon)}
+              {dayReport.online > 0 ? ` · Online ${inr(dayReport.online)}` : ''}
+            </Text>
+            <View style={styles.posterRow}>
+              <View style={styles.posterChip}>
+                <Text style={styles.posterChipValue}>{inr(dayReport.stillDue)}</Text>
+                <Text style={styles.posterChipLabel}>Still due</Text>
+              </View>
+              <View style={styles.posterChip}>
+                <Text style={styles.posterChipValue}>{dayReport.doneCount}</Text>
+                <Text style={styles.posterChipLabel}>Done</Text>
+              </View>
+              <View style={styles.posterChip}>
+                <Text style={styles.posterChipValue}>{dayReport.noShowCount}</Text>
+                <Text style={styles.posterChipLabel}>No show</Text>
+              </View>
+            </View>
+            {dayReport.stillDue > 0 ? (
+              <TouchableOpacity
+                style={styles.dueBtn}
+                onPress={() => setMoneyOnly((on) => !on)}
+              >
+                <Text style={styles.dueBtnText}>
+                  {moneyOnly ? (isDay ? 'Show finished visits' : 'Show calendar') : `See unpaid · ${inr(dayReport.stillDue)}`}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        ) : null}
+
+        {!loading && dayReport.whoRows.length > 0 ? (
+          <View style={styles.whoCard}>
+            <Text style={styles.sectionTitle}>
+              {hasTeam || dayReport.whoRows.some((row) => row.id !== 'none') ? 'Who brought money' : 'Money taken'}
+            </Text>
+            {dayReport.whoRows.map((row) => (
+              <View key={row.id} style={styles.whoRow}>
+                <Text style={styles.whoName} numberOfLines={1}>{row.name}</Text>
+                <Text style={styles.whoVisits}>{row.visits}</Text>
+                <Text style={styles.whoAmount}>{inr(row.amount)}</Text>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {!loading && !isDay && !moneyOnly ? (
+          <View style={styles.listBlock}>
+            <Text style={styles.sectionTitle}>Month calendar</Text>
+            <View style={styles.calCard}>
+              <View style={styles.calWeek}>
+                {WEEKDAYS.map((label) => (
+                  <Text key={label} style={styles.calDow}>{label}</Text>
+                ))}
+              </View>
+              {monthWeeks.map((week, weekIndex) => (
+                <View key={`w-${weekIndex}`} style={styles.calWeek}>
+                  {week.map((cell, cellIndex) => {
+                    if (!cell.date || cell.day == null) {
+                      return <View key={`e-${weekIndex}-${cellIndex}`} style={styles.calCellEmpty} />;
+                    }
+                    const disabled = cell.isFuture;
+                    const hasTaken = cell.taken > 0;
+                    const hasDue = cell.stillDue > 0;
+                    return (
+                      <TouchableOpacity
+                        key={cell.date}
+                        style={[
+                          styles.calCell,
+                          cell.isToday && styles.calCellToday,
+                          hasTaken && styles.calCellMoney,
+                          disabled && styles.calCellFuture,
+                        ]}
+                        disabled={disabled}
+                        onPress={() => openDay(cell.date!)}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled }}
+                        accessibilityLabel={
+                          hasTaken
+                            ? `${cell.day} ${activeMonthLabel}, taken ${inr(cell.taken)}`
+                            : hasDue
+                              ? `${cell.day} ${activeMonthLabel}, still due ${inr(cell.stillDue)}`
+                              : `${cell.day} ${activeMonthLabel}`
+                        }
+                      >
+                        <Text style={[styles.calDayNum, cell.isToday && styles.calDayNumToday, disabled && styles.calMuted]}>
+                          {cell.day}
+                        </Text>
+                        {hasTaken ? (
+                          <Text style={styles.calTaken} numberOfLines={1}>{inrShort(cell.taken)}</Text>
+                        ) : hasDue ? (
+                          <Text style={styles.calDue} numberOfLines={1}>Due</Text>
+                        ) : cell.visitCount > 0 ? (
+                          <Text style={styles.calVisits} numberOfLines={1}>{cell.visitCount}</Text>
+                        ) : (
+                          <Text style={styles.calPlaceholder}> </Text>
+                        )}
+                        {hasDue && hasTaken ? <View style={styles.calDueDot} /> : null}
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ))}
+            </View>
+            {monthDays.length === 0 ? (
+              <View style={styles.emptyTight}>
+                <Text style={styles.emptyBody}>
+                  {isThisMonth
+                    ? 'No money days yet this month. Tap a day to open its detail.'
+                    : 'No visits in this month. Tap a day or try another month.'}
+                </Text>
+              </View>
+            ) : (
+              <View style={styles.busyBlock}>
+                <Text style={styles.sectionTitle}>Days with visits · {monthDays.length}</Text>
+                {monthDays.map((row) => (
+                  <TouchableOpacity
+                    key={row.date}
+                    style={styles.dayRow}
+                    onPress={() => openDay(row.date)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${row.label}, taken ${inr(row.taken)}`}
+                  >
+                    <View style={styles.rowBody}>
+                      <Text style={styles.rowName}>{row.label}</Text>
+                      <Text style={styles.rowMeta}>
+                        {row.visitCount} visit{row.visitCount === 1 ? '' : 's'}
+                        {row.doneCount ? ` · ${row.doneCount} done` : ''}
+                        {row.stillDue > 0 ? ` · due ${inr(row.stillDue)}` : ''}
+                      </Text>
+                    </View>
+                    <Text style={styles.rowAmount}>{inr(row.taken)}</Text>
+                    <Ionicons name="chevron-forward" size={18} color="#8A837A" />
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+          </View>
+        ) : null}
+
+        {!loading && isDay && bookings.length === 0 ? (
+          <View style={styles.empty}>
+            <Ionicons name="wallet-outline" size={40} color="#8A837A" />
+            <Text style={styles.emptyTitle}>No visits on this day</Text>
+            <Text style={styles.emptyBody}>
+              {isToday
+                ? 'Taken and still due appear here after visits finish and you tap Got money.'
+                : 'Pick another day, or jump back to Today.'}
+            </Text>
+          </View>
+        ) : null}
+
+        {!loading && (isDay || moneyOnly) && bookings.length > 0 && list.length === 0 ? (
+          <View style={styles.empty}>
+            <Text style={styles.emptyTitle}>
+              {moneyOnly ? 'No unpaid visits' : isToday ? 'Nothing finished yet' : 'No finished visits'}
+            </Text>
+            <Text style={styles.emptyBody}>
+              {moneyOnly
+                ? 'Everyone in this view is paid or still upcoming.'
+                : 'Upcoming visits stay on the Today tab until you mark Done or Didn’t come.'}
+            </Text>
+          </View>
+        ) : null}
+
+        {!loading && (isDay || moneyOnly) && list.length > 0 ? (
+          <View style={styles.listBlock}>
+            <Text style={styles.sectionTitle}>
+              {moneyOnly
+                ? `Unpaid · ${list.length}`
+                : `${isToday ? 'Done today' : 'Finished'} · ${list.length}`}
+            </Text>
+            {list.map((booking) => {
+              const paid = isPaymentTaken(booking);
+              const canCollect = isMoneyDue(booking);
+              const amount = inr(Number(booking.price_snapshot || 0));
+              return (
+                <View key={booking.id} style={styles.row}>
+                  <Text style={styles.rowTime}>{deskClock(booking.start_at)}</Text>
+                  <View style={styles.rowBody}>
+                    <Text style={styles.rowName} numberOfLines={1}>{booking.customer_name}</Text>
+                    <Text style={styles.rowMeta} numberOfLines={1}>
+                      {booking.service_name_snapshot}
+                      {booking.status === 'no_show' ? ' · Didn’t come' : ''}
+                      {booking.status === 'done' && !paid ? ' · Needs money' : ''}
+                    </Text>
+                  </View>
+                  {canCollect ? (
+                    <TouchableOpacity
+                      style={styles.collectBtn}
+                      disabled={busyId === booking.id}
+                      onPress={() => collect(booking.id)}
+                      accessibilityLabel={`Got money ${amount}`}
+                    >
+                      <Text style={styles.collectText} numberOfLines={2}>
+                        {busyId === booking.id ? '…' : 'Got money'}
+                      </Text>
+                      {busyId === booking.id ? null : <Text style={styles.collectAmount}>{amount}</Text>}
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={styles.rowAmount}>{paid ? `Taken · ${amount}` : amount}</Text>
+                  )}
+                </View>
+              );
+            })}
+          </View>
+        ) : null}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#F7F1E8' },
+  pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, paddingBottom: 40 },
+  rangeRow: { marginTop: 14 },
+  rangeChip: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 14, height: 40, borderRadius: 20, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
+  rangeChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  rangeChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  rangeChipTextOn: { color: '#F7F1E8' },
+  datePickerRow: { marginTop: 12, flexDirection: 'row', alignItems: 'center' },
+  exportRow: { marginTop: 12, flexDirection: 'row', gap: 8 },
+  exportBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 14,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+  },
+  exportBtnPrimary: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  exportBtnDisabled: { opacity: 0.55 },
+  exportBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  exportBtnTextOn: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
+  monthBanner: { flex: 1, minWidth: 0, minHeight: 44, marginRight: 6, borderRadius: 14, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 14, justifyContent: 'center', overflow: 'hidden' },
+  monthBannerWeb: { position: 'relative', flexDirection: 'row', alignItems: 'center', gap: 8 },
+  monthBannerText: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  dayNav: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', alignItems: 'center', justifyContent: 'center', marginRight: 6 },
+  dayNavDisabled: { opacity: 0.45 },
+  datePicker: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  todayButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, marginLeft: 8, borderRadius: 12, backgroundColor: '#D5E6D8' },
+  todayButtonText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  poster: { marginTop: 16, backgroundColor: '#1E2C26', borderRadius: 28, padding: 22 },
+  posterLabel: { color: '#D5E6D8', fontFamily: font.bold, fontSize: 13, letterSpacing: 0.8 },
+  posterAmount: { marginTop: 8, color: '#F7F1E8', fontFamily: font.extrabold, fontSize: 44, letterSpacing: -1.2 },
+  posterSplit: { marginTop: 6, color: '#D5E6D8', fontFamily: font.medium, fontSize: 14 },
+  posterRow: { flexDirection: 'row', gap: 8, marginTop: 18 },
+  posterChip: { flex: 1, backgroundColor: 'rgba(247,241,232,0.1)', borderRadius: 14, paddingVertical: 12, paddingHorizontal: 10 },
+  posterChipValue: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 16 },
+  posterChipLabel: { color: '#D5E6D8', fontFamily: font.medium, fontSize: 11, marginTop: 2 },
+  dueBtn: { marginTop: 16, minHeight: 48, borderRadius: 14, backgroundColor: '#F4E0C8', alignItems: 'center', justifyContent: 'center' },
+  dueBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
+  whoCard: { marginTop: 14, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 20, padding: 14 },
+  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 10 },
+  whoRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F0E9DE' },
+  whoName: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  whoVisits: { color: '#746E65', fontFamily: font.medium, fontSize: 13 },
+  whoAmount: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
+  listBlock: { marginTop: 16 },
+  busyBlock: { marginTop: 18 },
+  calCard: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 20, padding: 10 },
+  calWeek: { flexDirection: 'row', gap: 4, marginBottom: 4 },
+  calDow: { flex: 1, textAlign: 'center', color: '#8A837A', fontFamily: font.semibold, fontSize: 11, paddingVertical: 4 },
+  calCellEmpty: { flex: 1, minHeight: 58 },
+  calCell: {
+    flex: 1,
+    minHeight: 58,
+    borderRadius: 12,
+    backgroundColor: '#F7F4EE',
+    paddingHorizontal: 4,
+    paddingTop: 6,
+    paddingBottom: 6,
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+    gap: 2,
+    position: 'relative',
+  },
+  calCellToday: { borderWidth: 1.5, borderColor: '#1E2C26' },
+  calCellMoney: { backgroundColor: '#D5E6D8' },
+  calCellFuture: { opacity: 0.4 },
+  calDayNum: { color: '#1E2C26', fontFamily: font.bold, fontSize: 13 },
+  calDayNumToday: { color: '#1E2C26' },
+  calMuted: { color: '#8A837A' },
+  calTaken: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 11 },
+  calDue: { color: '#9C5724', fontFamily: font.bold, fontSize: 11 },
+  calVisits: { color: '#746E65', fontFamily: font.medium, fontSize: 11 },
+  calPlaceholder: { fontSize: 11, color: 'transparent' },
+  calDueDot: { position: 'absolute', top: 6, right: 6, width: 6, height: 6, borderRadius: 3, backgroundColor: '#C47A2C' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, padding: 12, marginBottom: 8 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, padding: 12, marginBottom: 8 },
+  rowTime: { width: 70, color: '#1E2C26', fontFamily: font.bold, fontSize: 13 },
+  rowBody: { flex: 1, minWidth: 0 },
+  rowName: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  rowMeta: { color: '#746E65', fontFamily: font.regular, fontSize: 12, marginTop: 2 },
+  rowAmount: { color: '#1E2C26', fontFamily: font.bold, fontSize: 13 },
+  collectBtn: { minWidth: 88, maxWidth: 110, minHeight: 44, borderRadius: 12, backgroundColor: '#F4E0C8', paddingHorizontal: 10, paddingVertical: 6, alignItems: 'center', justifyContent: 'center' },
+  collectText: { color: '#704B14', fontFamily: font.bold, fontSize: 12 },
+  collectAmount: { color: '#704B14', fontFamily: font.extrabold, fontSize: 13, marginTop: 1 },
+  empty: { marginTop: 28, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  emptyTight: { marginTop: 14, paddingHorizontal: 4 },
+  emptyTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16, textAlign: 'center' },
+  emptyBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+});

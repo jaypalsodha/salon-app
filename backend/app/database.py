@@ -1,4 +1,3 @@
-import os
 from bson import ObjectId
 from fastapi import HTTPException
 from app.config import settings
@@ -9,7 +8,7 @@ def parse_object_id(value: str) -> ObjectId:
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid id")
 
-if settings.USE_MEMORY_DB or os.environ.get("USE_MEMORY_DB", "1") == "1":
+if settings.USE_MEMORY_DB:
     print("Using in-memory database")
     from app.memory_db import memory_db
     db = memory_db

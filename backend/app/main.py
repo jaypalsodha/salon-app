@@ -1,15 +1,16 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.database import db
 import asyncio
 from datetime import datetime, timedelta
 import logging
+from app.timeutil import utcnow
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="StrandLive API")
+app = FastAPI(title="Spalon API")
 
 app.add_middleware(
     CORSMiddleware,
@@ -22,6 +23,7 @@ app.add_middleware(
 @app.on_event("startup")
 async def startup():
     await ensure_indexes()
+    await seed_development_admin()
     if settings.SHOW_DEMO_SALONS:
         await seed_demo_salons()
         await seed_gandhinagar_salons()
@@ -40,6 +42,58 @@ async def shutdown():
 async def ensure_indexes():
     await db.slot_counters.create_index([("salon_id", 1), ("start_at", 1)], unique=True)
     await db.bookings.create_index("reference", unique=True)
+    await db.salon_invites.create_index("code_hash", unique=True)
+    await db.admin_audit.create_index([("created_at", -1)])
+    await db.admin_audit.create_index("action")
+    # Live wait-time queue (Phase 2+)
+    await db.queue_entries.create_index([("salon_id", 1), ("status", 1), ("joined_at", 1)])
+    await db.queue_entries.create_index([("salon_id", 1), ("idempotency_key", 1)], unique=True, sparse=True)
+    await db.queue_entries.create_index("booking_id", sparse=True)
+    await db.service_duration_stats.create_index([("salon_id", 1), ("service_id", 1)], unique=True)
+    await db.notification_log.create_index([("created_at", -1)])
+    await db.notification_log.create_index([("event", 1), ("queue_entry_id", 1)])
+    await db.otp_challenges.create_index([("phone", 1), ("created_at", -1)])
+    await db.otp_challenges.create_index("expires_at")
+
+
+async def seed_development_admin():
+    if not settings.DEV_ADMIN_EMAIL:
+        return
+    password = settings.DEV_ADMIN_PASSWORD
+    if not password:
+        raise RuntimeError("DEV_ADMIN_PASSWORD is required when DEV_ADMIN_EMAIL is set")
+    email = str(settings.DEV_ADMIN_EMAIL).lower()
+    from app.routers.auth import hash_password
+
+    password_hash = hash_password(password)
+    existing = await db.owners.find_one({"email": email})
+    if existing:
+        if existing.get("deleted_at") is not None:
+            raise RuntimeError(f"Development admin account is deleted and cannot be bootstrapped: {email}")
+        await db.owners.update_one(
+            {"_id": existing["_id"]},
+            {"$set": {
+                "is_admin": True,
+                "is_demo": False,
+                "password_hash": password_hash,
+            }},
+        )
+        logger.info("Enabled local development admin account for %s", email)
+        return
+
+    await db.owners.insert_one({
+        "name": "Local Development Admin",
+        "email": email,
+        "password_hash": password_hash,
+        "salon_id": None,
+        "created_at": utcnow(),
+        "deleted_at": None,
+        "is_demo": False,
+        "is_admin": True,
+        "salon_invited": False,
+    })
+    logger.info("Created local development admin account for %s", email)
+
 
 async def seed_demo_salons():
     if await db.salons.count_documents({"is_demo": True}) > 0:
@@ -352,13 +406,35 @@ async def expire_holds_loop():
         await asyncio.sleep(60)
 
 from app.demo_gujarat import GUJARAT_SALONS
-from app.routers import salons, auth, bookings, owner, payments
+from app.routers import salons, auth, bookings, owner, payments, admin, support, queue
 app.include_router(salons.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 app.include_router(bookings.router, prefix="/api")
 app.include_router(owner.router, prefix="/api")
+app.include_router(queue.router, prefix="/api")
 app.include_router(payments.router, prefix="/api")
+app.include_router(admin.router, prefix="/api")
+app.include_router(support.router, prefix="/api")
 
 @app.get("/")
 async def root():
-    return {"status": "ok", "app": "StrandLive"}
+    return {"status": "ok", "app": "Spalon"}
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "app": "Spalon", "environment": settings.ENVIRONMENT}
+
+
+@app.get("/ready")
+async def ready():
+    try:
+        await db.salons.find_one({})
+    except Exception:
+        logger.exception("readiness check failed")
+        raise HTTPException(status_code=503, detail="Database unavailable")
+    return {
+        "status": "ready",
+        "app": "Spalon",
+        "database": "memory" if settings.USE_MEMORY_DB else "mongo",
+    }
