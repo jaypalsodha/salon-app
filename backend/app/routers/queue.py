@@ -95,10 +95,26 @@ async def queue_walk_in(
     now = utcnow()
     name = data.customer_name or "Walk-in"
     phone = data.customer_phone or ""
+    user_id = None
+    # Real mobiles link to a customer account so finished visits can be rated.
+    if phone.isdigit() and len(phone) == 10 and phone[0] in "6789":
+        user = await db.users.find_one({"phone": phone, "deleted_at": None})
+        if user:
+            user_id = user["_id"]
+        else:
+            user_id = (await db.users.insert_one({
+                "phone": phone,
+                "name": name,
+                "google_sub": None,
+                "email": None,
+                "picture": None,
+                "created_at": now,
+                "deleted_at": None,
+            })).inserted_id
 
     # Mirror a booking so Money / Got money keep working
     booking = {
-        "user_id": None,
+        "user_id": user_id,
         "salon_id": str(salon["_id"]),
         "service_id": service["id"],
         "service_name_snapshot": service["name"],
@@ -134,6 +150,7 @@ async def queue_walk_in(
     entry = {
         "salon_id": str(salon["_id"]),
         "booking_id": str(booking_result.inserted_id),
+        "user_id": str(user_id) if user_id is not None else None,
         "status": "waiting",
         "source": "walk_in",
         "customer_name": name,

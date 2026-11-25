@@ -56,6 +56,8 @@ async def ensure_indexes():
     await db.otp_challenges.create_index("expires_at")
     await db.owner_password_resets.create_index([("email", 1), ("created_at", -1)])
     await db.owner_password_resets.create_index("expires_at")
+    await db.reviews.create_index([("salon_id", 1), ("created_at", -1)])
+    await db.reviews.create_index("booking_id", unique=True)
 
 
 async def seed_development_admin():

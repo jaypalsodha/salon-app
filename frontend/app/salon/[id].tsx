@@ -69,12 +69,27 @@ function visitWhen(iso: string) {
   return `${day} at ${slotClock(iso)}`;
 }
 
+function formatReviewWhen(iso: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(iso));
+}
+
+const REVIEW_PREVIEW_COUNT = 2;
+
 export default function SalonDetail() {
   const { id } = useLocalSearchParams();
   const salonId = String(id || '');
   const router = useRouter();
   const { t } = useLocale();
   const [salon, setSalon] = useState<any>(null);
+  const [reviews, setReviews] = useState<any[]>([]);
+  const [reviewsMeta, setReviewsMeta] = useState<{ rating: number | null; review_count: number }>({ rating: null, review_count: 0 });
+  const [reviewsExpanded, setReviewsExpanded] = useState(false);
+  const [expandedComments, setExpandedComments] = useState<Record<string, boolean>>({});
   const [selectedService, setSelectedService] = useState<any>(null);
   const [selectedDate, setSelectedDate] = useState(nextDays()[0].date);
   const [slots, setSlots] = useState<any[]>([]);
@@ -136,7 +151,7 @@ export default function SalonDetail() {
     let active = true;
     (async () => {
       setLoading(true);
-      const [salonRes, configRes] = await Promise.all([
+      const [salonRes, configRes, reviewsRes] = await Promise.all([
         api(`/api/salons/${salonId}`),
         api<{
           payments_enabled: boolean;
@@ -144,13 +159,31 @@ export default function SalonDetail() {
           otp_auth_enabled?: boolean;
           google_auth_enabled?: boolean;
         }>('/api/config'),
+        api<{ rating: number | null; review_count: number; reviews: any[] }>(`/api/salons/${salonId}/reviews?limit=20`),
       ]);
       if (!active) return;
+      setReviewsExpanded(false);
+      setExpandedComments({});
       if (!salonRes.ok || !salonRes.data) {
         setError(salonRes.error || 'Could not load this salon');
         setSalon(null);
+        setReviews([]);
+        setReviewsMeta({ rating: null, review_count: 0 });
       } else {
         setSalon(salonRes.data);
+        if (reviewsRes.ok && reviewsRes.data) {
+          setReviews(Array.isArray(reviewsRes.data.reviews) ? reviewsRes.data.reviews : []);
+          setReviewsMeta({
+            rating: reviewsRes.data.rating ?? null,
+            review_count: Number(reviewsRes.data.review_count || 0),
+          });
+        } else {
+          setReviews([]);
+          setReviewsMeta({
+            rating: salonRes.data.rating ?? null,
+            review_count: Number(salonRes.data.review_count || 0),
+          });
+        }
       }
       setPaymentsEnabled(Boolean(configRes.ok && configRes.data?.payments_enabled));
       setGuestBookingEnabled(Boolean(configRes.ok && configRes.data?.guest_booking_enabled));
@@ -517,7 +550,11 @@ export default function SalonDetail() {
               </TouchableOpacity>
               <View style={styles.ratingPill}>
                 <Ionicons name="star" size={14} color="#C17A3A" />
-                <Text style={styles.ratingText}>{salon.rating ? Number(salon.rating).toFixed(1) : 'New'}</Text>
+                <Text style={styles.ratingText}>
+                  {(reviewsMeta.rating ?? salon.rating)
+                    ? Number(reviewsMeta.rating ?? salon.rating).toFixed(1)
+                    : t('salon.reviewsNew')}
+                </Text>
               </View>
             </View>
             {salon.tagline ? <Text style={styles.tagline}>{salon.tagline}</Text> : null}
@@ -579,6 +616,130 @@ export default function SalonDetail() {
               </>
             ) : null}
           </View>
+
+          <View style={styles.reviewsCard}>
+            <View style={styles.reviewsHeader}>
+              <View style={styles.reviewsTitleCol}>
+                <Text style={styles.reviewsHeading}>{t('salon.reviewsTitle')}</Text>
+                {reviewsMeta.review_count > 0 ? (
+                  <Text style={styles.reviewsSummary}>
+                    {reviewsMeta.review_count === 1
+                      ? t('salon.reviewsCountOne')
+                      : t('salon.reviewsCount', { n: reviewsMeta.review_count })}
+                  </Text>
+                ) : (
+                  <Text style={styles.reviewsEmpty}>{t('salon.reviewsEmpty')}</Text>
+                )}
+              </View>
+              {reviewsMeta.review_count > 0 ? (
+                <View style={styles.reviewsScoreBadge} accessibilityLabel={t('salon.reviewsSummary', {
+                  rating: Number(reviewsMeta.rating || 0).toFixed(1),
+                  n: reviewsMeta.review_count,
+                })}>
+                  <Ionicons name="star" size={16} color="#C17A3A" />
+                  <Text style={styles.reviewsScoreValue}>
+                    {Number(reviewsMeta.rating || 0).toFixed(1)}
+                  </Text>
+                </View>
+              ) : (
+                <View style={styles.reviewsScoreQuiet}>
+                  <Ionicons name="star-outline" size={16} color="#9A9288" />
+                </View>
+              )}
+            </View>
+
+            {reviewsMeta.review_count === 0 ? (
+              <View style={styles.reviewsEmptyBox}>
+                <Ionicons name="chatbubble-ellipses-outline" size={22} color="#9A5724" />
+                <Text style={styles.reviewsEmptyHint}>{t('salon.reviewsEmptyHint')}</Text>
+              </View>
+            ) : null}
+
+            {(reviewsExpanded ? reviews : reviews.slice(0, REVIEW_PREVIEW_COUNT)).map((review) => {
+              const author = String(review.author_name || t('salon.reviewsGuest')).trim() || t('salon.reviewsGuest');
+              const initial = author.charAt(0).toUpperCase();
+              const rating = Number(review.rating || 0);
+              const comment = String(review.comment || '').trim();
+              const commentLong = comment.length > 110;
+              const commentOpen = Boolean(expandedComments[review.id]);
+              const meta = [review.service_name, review.created_at ? formatReviewWhen(review.created_at) : '']
+                .filter(Boolean)
+                .join(' · ');
+              return (
+                <View key={review.id} style={styles.reviewItem}>
+                  <View style={styles.reviewIdentity}>
+                    <View style={styles.reviewAvatar} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                      <Text style={styles.reviewAvatarText}>{initial}</Text>
+                    </View>
+                    <View style={styles.reviewIdentityText}>
+                      <Text style={styles.reviewAuthor} numberOfLines={1}>{author}</Text>
+                      {meta ? <Text style={styles.reviewMeta} numberOfLines={1}>{meta}</Text> : null}
+                    </View>
+                    <View style={styles.reviewStars} accessibilityLabel={`${rating} of 5`}>
+                      {[1, 2, 3, 4, 5].map((star) => (
+                        <Ionicons
+                          key={star}
+                          name={star <= rating ? 'star' : 'star-outline'}
+                          size={12}
+                          color="#C17A3A"
+                        />
+                      ))}
+                    </View>
+                  </View>
+                  {comment ? (
+                    <>
+                      <Text
+                        style={styles.reviewComment}
+                        numberOfLines={commentLong && !commentOpen ? 2 : undefined}
+                      >
+                        {comment}
+                      </Text>
+                      {commentLong ? (
+                        <TouchableOpacity
+                          onPress={() => setExpandedComments((prev) => ({ ...prev, [review.id]: !commentOpen }))}
+                          accessibilityRole="button"
+                          accessibilityLabel={commentOpen ? t('salon.reviewsCommentLess') : t('salon.reviewsCommentMore')}
+                          hitSlop={8}
+                        >
+                          <Text style={styles.reviewCommentToggle}>
+                            {commentOpen ? t('salon.reviewsCommentLess') : t('salon.reviewsCommentMore')}
+                          </Text>
+                        </TouchableOpacity>
+                      ) : null}
+                    </>
+                  ) : (
+                    <Text style={styles.reviewNoComment}>{t('salon.reviewsStarsOnly')}</Text>
+                  )}
+                </View>
+              );
+            })}
+
+            {reviews.length > REVIEW_PREVIEW_COUNT ? (
+              <TouchableOpacity
+                style={styles.reviewsExpandBtn}
+                onPress={() => setReviewsExpanded((open) => !open)}
+                accessibilityRole="button"
+                accessibilityState={{ expanded: reviewsExpanded }}
+                accessibilityLabel={
+                  reviewsExpanded
+                    ? t('salon.reviewsShowLess')
+                    : t('salon.reviewsShowMore', { n: reviews.length - REVIEW_PREVIEW_COUNT })
+                }
+              >
+                <Text style={styles.reviewsExpandText}>
+                  {reviewsExpanded
+                    ? t('salon.reviewsShowLess')
+                    : t('salon.reviewsShowMore', { n: reviews.length - REVIEW_PREVIEW_COUNT })}
+                </Text>
+                <Ionicons
+                  name={reviewsExpanded ? 'chevron-up' : 'chevron-down'}
+                  size={18}
+                  color="#1E2C26"
+                />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+
           <Banner message={error} />
           {!canBook ? (
             <Text style={styles.bookingNotice}>Bookings will be available once verified customer sign-in is set up.</Text>
@@ -1034,6 +1195,95 @@ const styles = StyleSheet.create({
   share: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center' },
   ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F4E0C8', borderRadius: 16, paddingHorizontal: 10, minHeight: 36 },
   ratingText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 14 },
+  reviewsCard: {
+    marginTop: 14,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    padding: 14,
+    gap: 10,
+  },
+  reviewsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  reviewsTitleCol: { flex: 1, minWidth: 0, gap: 2 },
+  reviewsHeading: { fontSize: 18, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.3 },
+  reviewsSummary: { color: '#5E5952', fontFamily: font.medium, fontSize: 13 },
+  reviewsEmpty: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
+  reviewsScoreBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F4E0C8',
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    minHeight: 40,
+  },
+  reviewsScoreValue: { fontFamily: font.extrabold, color: '#1E2C26', fontSize: 16, letterSpacing: -0.2 },
+  reviewsScoreQuiet: {
+    width: 40,
+    height: 40,
+    borderRadius: 16,
+    backgroundColor: '#F3EADF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewsEmptyBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#FFFEFB',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+  },
+  reviewsEmptyHint: { flex: 1, color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 19 },
+  reviewItem: {
+    backgroundColor: '#FFFEFB',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  reviewIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  reviewAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#D5E6D8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewAvatarText: { fontFamily: font.bold, color: '#1E2C26', fontSize: 14 },
+  reviewIdentityText: { flex: 1, minWidth: 0, gap: 1 },
+  reviewAuthor: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  reviewMeta: { color: '#9A9288', fontFamily: font.medium, fontSize: 12 },
+  reviewStars: { flexDirection: 'row', gap: 1, flexShrink: 0 },
+  reviewComment: { color: '#1E2C26', fontFamily: font.regular, fontSize: 14, lineHeight: 20 },
+  reviewCommentToggle: { color: '#9A5724', fontFamily: font.semibold, fontSize: 13, marginTop: 2 },
+  reviewNoComment: { color: '#9A9288', fontFamily: font.medium, fontSize: 12, fontStyle: 'italic' },
+  reviewsExpandBtn: {
+    marginTop: 2,
+    minHeight: 44,
+    borderRadius: 16,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    paddingHorizontal: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  reviewsExpandText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   tagline: { color: '#5E5952', marginTop: 4, fontFamily: font.regular, fontSize: 14 },
   bookingNotice: { color: '#5E5952', fontFamily: font.medium, lineHeight: 20, marginTop: 8 },
   modeRow: { flexDirection: 'row', gap: 8, marginTop: 18 },

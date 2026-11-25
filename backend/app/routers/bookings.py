@@ -330,6 +330,23 @@ async def reschedule_booking(booking_id: str, data: RescheduleCreate, user=Depen
     return {"ok": True, "start_at": iso_z(new_start)}
 
 
+def _review_author_label(booking: dict, user: dict | None) -> str:
+    raw = str(booking.get("customer_name") or (user or {}).get("name") or "").strip()
+    if not raw:
+        return "Guest"
+    first = raw.split()[0]
+    return first[:40]
+
+
+def _normalize_review_comment(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = " ".join(str(value).split()).strip()
+    if not text:
+        return None
+    return text[:280]
+
+
 @router.post("/bookings/{booking_id}/rate")
 async def rate_booking(booking_id: str, data: RatingCreate, user=Depends(get_current_user)):
     booking = await db.bookings.find_one({
@@ -340,14 +357,32 @@ async def rate_booking(booking_id: str, data: RatingCreate, user=Depends(get_cur
     if not booking or booking.get("rating") is not None:
         raise HTTPException(status_code=409, detail="Cannot rate this booking")
 
+    comment = _normalize_review_comment(data.comment)
+    now = utcnow()
     result = await db.bookings.update_one(
         {"_id": booking["_id"], "status": "done", "rating": None},
-        {"$set": {"rating": data.rating, "updated_at": utcnow()}},
+        {"$set": {
+            "rating": data.rating,
+            "rating_comment": comment,
+            "updated_at": now,
+        }},
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=409, detail="Cannot rate this booking")
+
+    author = _review_author_label(booking, user)
+    await db.reviews.insert_one({
+        "salon_id": str(booking["salon_id"]),
+        "booking_id": str(booking["_id"]),
+        "user_id": str(user["_id"]),
+        "rating": data.rating,
+        "comment": comment,
+        "author_name": author,
+        "service_name": booking.get("service_name_snapshot"),
+        "created_at": now,
+    })
     await db.salons.update_one(
         {"_id": parse_object_id(booking["salon_id"])},
         {"$inc": {"rating_sum": data.rating, "rating_count": 1}},
     )
-    return {"ok": True}
+    return {"ok": True, "rating": data.rating, "comment": comment}

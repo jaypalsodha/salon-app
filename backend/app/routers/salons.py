@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, Query
 from app.database import db, parse_object_id
 from app.config import settings
 from datetime import datetime, timedelta
-from app.timeutil import IST, as_utc_naive, current_slot_start, hours_on, is_open_at, opens_label, to_ist, utcnow, week_hours
+from app.timeutil import IST, as_utc_naive, current_slot_start, hours_on, is_open_at, iso_z, opens_label, to_ist, utcnow, week_hours
 from app.staffing import available_capacity
 from app.queue_service import live_status_of, public_salon_queue_summary, wait_for_salon
 from math import radians, cos, sin, asin, sqrt
@@ -92,6 +92,18 @@ async def list_salons(lat: float = Query(23.185), lng: float = Query(72.618), ca
     return results
 
 
+def public_review(doc: dict) -> dict:
+    created = doc.get("created_at")
+    return {
+        "id": str(doc.get("_id")),
+        "rating": doc.get("rating"),
+        "comment": doc.get("comment"),
+        "author_name": doc.get("author_name") or "Guest",
+        "service_name": doc.get("service_name"),
+        "created_at": iso_z(created) if created is not None else None,
+    }
+
+
 @router.get("/salons/{salon_id}")
 async def get_salon(salon_id: str):
     salon = await db.salons.find_one({"_id": parse_object_id(salon_id), "is_active": True})
@@ -110,6 +122,21 @@ async def get_salon(salon_id: str):
         "live_status": (wait or {}).get("live_status") or live_status_of(salon, utcnow()),
     })
     return detail
+
+
+@router.get("/salons/{salon_id}/reviews")
+async def list_salon_reviews(salon_id: str, limit: int = Query(20, ge=1, le=50)):
+    salon = await db.salons.find_one({"_id": parse_object_id(salon_id), "is_active": True})
+    if not salon:
+        raise HTTPException(404, "Salon not found")
+    rating, review_count = rating_of(salon)
+    cursor = db.reviews.find({"salon_id": str(salon["_id"])}).sort("created_at", -1)
+    docs = await cursor.to_list(limit)
+    return {
+        "rating": rating,
+        "review_count": review_count,
+        "reviews": [public_review(doc) for doc in docs],
+    }
 
 
 @router.get("/salons/{salon_id}/queue")

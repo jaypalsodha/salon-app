@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Linking } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Linking, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -13,6 +13,8 @@ import { ChipRow } from '../../components/ChipRow';
 import { LegalFooter } from '../../components/LegalFooter';
 import { ScreenHeader } from '../../components/ScreenHeader';
 
+const REVIEW_MAX = 280;
+
 export default function BookingPass() {
   const router = useRouter();
   const params = useLocalSearchParams();
@@ -26,6 +28,8 @@ export default function BookingPass() {
   const [slots, setSlots] = useState<any[]>([]);
   const [picked, setPicked] = useState<any>(null);
   const [busy, setBusy] = useState(false);
+  const [pickedRating, setPickedRating] = useState(0);
+  const [reviewComment, setReviewComment] = useState('');
   const days = nextDays(BOOKING_DAYS_AHEAD + 1);
 
   const load = useCallback(async () => {
@@ -106,19 +110,30 @@ export default function BookingPass() {
     await load();
   };
 
-  const rate = async (rating: number) => {
+  const submitReview = async () => {
+    if (pickedRating < 1) {
+      setError('Pick a star rating from 1 to 5');
+      return;
+    }
     setBusy(true);
+    setError('');
     const { headers } = await bearer('user_token');
+    const comment = reviewComment.trim().slice(0, REVIEW_MAX);
     const res = await api(`/api/bookings/${id}/rate`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ rating }),
+      body: JSON.stringify({
+        rating: pickedRating,
+        ...(comment ? { comment } : {}),
+      }),
     });
     setBusy(false);
     if (!res.ok) {
       setError(res.error);
       return;
     }
+    setPickedRating(0);
+    setReviewComment('');
     await load();
   };
 
@@ -198,7 +213,12 @@ export default function BookingPass() {
           </View>
           {canChange ? <Text style={styles.meta}>Cancel or reschedule any time before the visit starts from this screen.</Text> : null}
           <Text style={styles.meta}>Spalon does not send SMS or email reminders yet. Save this booking reference.</Text>
-          {booking.rating ? <Text style={styles.meta}>You rated {booking.rating} / 5</Text> : null}
+          {booking.rating ? (
+            <>
+              <Text style={styles.meta}>You rated {booking.rating} / 5</Text>
+              {booking.rating_comment ? <Text style={styles.meta}>{booking.rating_comment}</Text> : null}
+            </>
+          ) : null}
         </View>
 
         <TouchableOpacity style={styles.secondary} onPress={() => router.push('/bookings')}>
@@ -263,17 +283,57 @@ export default function BookingPass() {
         ) : null}
 
         {booking.status === 'done' && booking.rating == null ? (
-          <View style={styles.confirm}>
-            <Text style={styles.service}>How was the visit?</Text>
-            <Text style={styles.meta}>Tap a star. 1 is poor, 5 is great.</Text>
-            <View style={styles.stars}>
-              {[1, 2, 3, 4, 5].map((star) => (
-                <TouchableOpacity key={star} style={styles.star} disabled={busy} onPress={() => rate(star)} accessibilityLabel={`Rate ${star} of 5`}>
-                  <Ionicons name="star" size={22} color="#1E2C26" />
-                  <Text style={styles.slotText}>{star}</Text>
-                </TouchableOpacity>
-              ))}
+          <View style={styles.reviewBox}>
+            <View style={styles.reviewBoxHeader}>
+              <View style={styles.reviewBoxIcon}>
+                <Ionicons name="star" size={18} color="#C17A3A" />
+              </View>
+              <View style={styles.reviewBoxTitleCol}>
+                <Text style={styles.reviewBoxTitle}>How was the visit?</Text>
+                <Text style={styles.reviewBoxHint}>Stars required. Optional note shows on the salon page.</Text>
+              </View>
             </View>
+            <View style={styles.stars}>
+              {[1, 2, 3, 4, 5].map((star) => {
+                const on = pickedRating >= star;
+                return (
+                  <TouchableOpacity
+                    key={star}
+                    style={[styles.star, on && styles.starOn]}
+                    disabled={busy}
+                    onPress={() => { setPickedRating(star); setError(''); }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: pickedRating === star }}
+                    accessibilityLabel={`Rate ${star} of 5`}
+                  >
+                    <Ionicons name={on ? 'star' : 'star-outline'} size={22} color={on ? '#C17A3A' : '#1E2C26'} />
+                    <Text style={styles.slotText}>{star}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <Text style={styles.reviewLabel}>Your review (optional)</Text>
+            <TextInput
+              style={styles.reviewInput}
+              value={reviewComment}
+              onChangeText={(value) => setReviewComment(value.slice(0, REVIEW_MAX))}
+              placeholder="What went well?"
+              placeholderTextColor="#9A9288"
+              multiline
+              maxLength={REVIEW_MAX}
+              editable={!busy}
+              accessibilityLabel="Review comment"
+            />
+            <Text style={styles.counter}>{reviewComment.trim().length}/{REVIEW_MAX}</Text>
+            <TouchableOpacity
+              style={[styles.primary, (pickedRating < 1 || busy) && styles.disabled]}
+              disabled={pickedRating < 1 || busy}
+              onPress={submitReview}
+              accessibilityRole="button"
+              accessibilityLabel="Submit review"
+            >
+              <Text style={styles.primaryText}>{busy ? 'Saving…' : 'Submit review'}</Text>
+            </TouchableOpacity>
           </View>
         ) : null}
         <LegalFooter />
@@ -326,6 +386,42 @@ const styles = StyleSheet.create({
   disabled: { opacity: 0.4 },
   confirm: { marginTop: 16, backgroundColor: '#FFFEFB', borderRadius: 20, borderWidth: 1, borderColor: '#E8E0D3', padding: 16 },
   keep: { marginTop: 10, minHeight: 48, borderRadius: 24, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center', paddingVertical: 12 },
+  reviewBox: {
+    marginTop: 16,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 22,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    padding: 16,
+  },
+  reviewBoxHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 4 },
+  reviewBoxIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: 16,
+    backgroundColor: '#F4E0C8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewBoxTitleCol: { flex: 1, minWidth: 0, gap: 2 },
+  reviewBoxTitle: { fontSize: 18, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.3 },
+  reviewBoxHint: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
   stars: { flexDirection: 'row', gap: 8, marginTop: 12 },
-  star: { flex: 1, backgroundColor: '#F3EADF', borderRadius: 14, paddingVertical: 10, alignItems: 'center', gap: 2 },
+  star: { flex: 1, backgroundColor: '#FFFEFB', borderRadius: 14, paddingVertical: 10, alignItems: 'center', gap: 2, borderWidth: 1, borderColor: '#E8E0D3' },
+  starOn: { backgroundColor: '#F4E0C8', borderColor: '#C17A3A' },
+  reviewLabel: { textAlign: 'left', marginTop: 14, marginBottom: 6, color: '#5E5952', fontFamily: font.medium, fontSize: 13 },
+  reviewInput: {
+    minHeight: 88,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    borderRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    backgroundColor: '#FFFEFB',
+    color: '#1E2C26',
+    fontFamily: font.regular,
+    fontSize: 15,
+    textAlignVertical: 'top',
+  },
+  counter: { marginTop: 6, color: '#9A9288', fontFamily: font.medium, fontSize: 12, textAlign: 'right' },
 });

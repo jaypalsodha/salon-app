@@ -356,8 +356,16 @@ export default function Bookings() {
               <Text style={styles.meta} numberOfLines={1}>{formatWhen(booking.start_at)} · ₹{booking.price_snapshot}</Text>
               <Text style={styles.ref}>{booking.reference}</Text>
             </View>
-            <Text style={[styles.pill, (booking.status === 'cancelled' || booking.status === 'no_show') && styles.pillBad]} numberOfLines={1}>
-              {booking.status === 'confirmed' ? 'Coming' : booking.status === 'done' ? 'Finished' : booking.status === 'no_show' ? 'No-show' : booking.status === 'cancelled' ? 'Cancelled' : String(booking.status).replace(/_/g, ' ')}
+            <Text style={[styles.pill, (booking.status === 'cancelled' || booking.status === 'no_show') && styles.pillBad, booking.status === 'done' && booking.rating == null && styles.pillRate]} numberOfLines={1}>
+              {booking.status === 'confirmed'
+                ? 'Coming'
+                : booking.status === 'done'
+                  ? (booking.rating == null ? 'Rate visit' : `Rated ${booking.rating}`)
+                  : booking.status === 'no_show'
+                    ? 'No-show'
+                    : booking.status === 'cancelled'
+                      ? 'Cancelled'
+                      : String(booking.status).replace(/_/g, ' ')}
             </Text>
           </TouchableOpacity>
         ))}
@@ -421,6 +429,7 @@ const styles = StyleSheet.create({
   ref: { fontFamily: font.medium, color: '#8A837A', letterSpacing: 0.6, marginTop: 4, fontSize: 12 },
   pill: { flexShrink: 0, backgroundColor: '#D5E6D8', color: '#1E2C26', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, fontFamily: font.semibold, fontSize: 11 },
   pillBad: { backgroundColor: '#9C4034', color: '#F7F1E8' },
+  pillRate: { backgroundColor: '#F4E0C8', color: '#1E2C26' },
   service: { fontFamily: font.bold, color: '#1E2C26' },
   meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular, fontSize: 13 },
   btn: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', marginTop: 18, backgroundColor: '#1E2C26', borderRadius: 28, minHeight: 52 },
