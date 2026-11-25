@@ -1,17 +1,30 @@
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, ActivityIndicator, Modal, Pressable } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, ActivityIndicator, Modal, Pressable, TextInput, Keyboard, Platform, useWindowDimensions, InputAccessoryView, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useScreenHeader } from '../../../lib/screenHeader';
 import { api, bearer } from '../../../lib/api';
 import { clearSecret } from '../../../lib/session';
+import { clearEntryRole, setEntryRole } from '../../../lib/entryRole';
 import { font } from '../../../lib/theme';
 import { useLocale } from '../../../lib/i18n';
 import { Banner } from '../../../components/Banner';
+import { ChipRow } from '../../../components/ChipRow';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { ScreenHeader } from '../../../components/ScreenHeader';
 import { inr } from '../../../lib/ownerDesk';
+import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../../lib/time';
+
+function dialablePhone(phone?: string | null): string | null {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (!/^[6-9]\d{9}$/.test(digits)) return null;
+  // Walk-in placeholder used when phone was omitted
+  if (digits === '9999999999') return null;
+  return digits;
+}
+
+const COLLECT_AMOUNT_ACCESSORY = 'spalon-collect-amount-done';
 
 type LiveStatus = 'open' | 'busy' | 'closed';
 
@@ -27,9 +40,16 @@ type QueueEntry = {
   prompt_done?: boolean;
   payment_status?: string | null;
   booking_id?: string | null;
+  reference?: string | null;
+  chair_no?: number | null;
+  staff_id?: string | null;
+  staff_name?: string | null;
+  reserved_start_at?: string | null;
+  estimated_start_at?: string | null;
 };
 
 type Service = { id: string; name: string; price_inr: number; duration_min: number };
+type StaffMember = { id: string; name: string; on_leave?: boolean };
 
 type QueuePayload = {
   salon: {
@@ -37,8 +57,10 @@ type QueuePayload = {
     name: string;
     live_status: LiveStatus;
     is_active: boolean;
+    chairs?: number;
     default_service_id?: string | null;
     services: Service[];
+    staff?: StaffMember[];
   };
   wait: {
     wait_min: number;
@@ -48,10 +70,66 @@ type QueuePayload = {
   };
   entries: QueueEntry[];
   needs_payment: QueueEntry[];
+  recent_no_shows?: QueueEntry[];
   automation?: { no_shows?: number; leave_now?: number; warnings?: number };
 };
 
 const POLL_MS = 12000;
+
+/** Mini floor map: this guest’s chair green, other busy soft, free outline. */
+function ChairSeatRow({
+  chairCount,
+  activeChair,
+  busyChairs,
+  label,
+}: {
+  chairCount: number;
+  activeChair?: number | null;
+  busyChairs: Set<number>;
+  label: string;
+}) {
+  const seats = Math.min(20, Math.max(1, chairCount));
+  return (
+    <View
+      style={styles.seatRow}
+      accessible
+      accessibilityRole="text"
+      accessibilityLabel={label}
+    >
+      {Array.from({ length: seats }, (_, i) => {
+        const n = i + 1;
+        const mine = activeChair != null && n === Number(activeChair);
+        const busy = !mine && busyChairs.has(n);
+        return (
+          <View
+            key={n}
+            style={[
+              styles.seat,
+              mine && styles.seatMine,
+              busy && styles.seatBusy,
+              !mine && !busy && styles.seatFree,
+            ]}
+          >
+            <Ionicons
+              name={mine || busy ? 'person' : 'person-outline'}
+              size={11}
+              color={mine ? '#F4FBF6' : busy ? '#5E5952' : '#A39B90'}
+            />
+            <Text
+              style={[
+                styles.seatNum,
+                mine && styles.seatNumMine,
+                busy && styles.seatNumBusy,
+              ]}
+            >
+              {n}
+            </Text>
+          </View>
+        );
+      })}
+    </View>
+  );
+}
 
 /**
  * Today = live queue for a small salon.
@@ -68,9 +146,53 @@ export default function OwnerDeskToday() {
   const [busyId, setBusyId] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [walkOpen, setWalkOpen] = useState(false);
+  const [walkName, setWalkName] = useState('');
+  const [walkPhone, setWalkPhone] = useState('');
+  const [startEntry, setStartEntry] = useState<QueueEntry | null>(null);
+  const [startChair, setStartChair] = useState<number | null>(null);
+  const [startStaffId, setStartStaffId] = useState<string | null>(null);
+  const [collectEntry, setCollectEntry] = useState<QueueEntry | null>(null);
+  const [collectAmount, setCollectAmount] = useState('');
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [changeEntry, setChangeEntry] = useState<QueueEntry | null>(null);
+  const [cancelEntry, setCancelEntry] = useState<QueueEntry | null>(null);
+  const [slotDate, setSlotDate] = useState(nextDays()[0].date);
+  const [slots, setSlots] = useState<{ start_at: string; state?: string }[]>([]);
+  const [pickedSlot, setPickedSlot] = useState<{ start_at: string } | null>(null);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
+  const bookingDays = nextDays(BOOKING_DAYS_AHEAD + 1);
   const request = useRef(0);
   const lastAutoNotice = useRef(0);
+  const amountRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   useScreenHeader({ headerShown: false, title: 'Today', headerTitle: 'Today' });
+
+  useEffect(() => {
+    if (!collectEntry && !walkOpen && !passwordOpen) {
+      setKeyboardHeight(0);
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    // Focus amount after the collect sheet mounts so layout can lift with the keypad.
+    const focusTimer = collectEntry
+      ? setTimeout(() => amountRef.current?.focus(), 280)
+      : null;
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+      if (focusTimer) clearTimeout(focusTimer);
+      setKeyboardHeight(0);
+    };
+  }, [collectEntry, walkOpen, passwordOpen]);
 
   const load = useCallback(async () => {
     const ticket = ++request.current;
@@ -120,7 +242,7 @@ export default function OwnerDeskToday() {
     router.replace('/owner/login');
   };
 
-  const act = async (path: string, okMessage: string, id?: string) => {
+  const act = async (path: string, okMessage: string, id?: string, body: Record<string, unknown> = {}) => {
     const { token, headers } = await bearer('owner_token');
     if (!token) {
       router.replace('/owner/login');
@@ -135,7 +257,7 @@ export default function OwnerDeskToday() {
         'Content-Type': 'application/json',
         'Idempotency-Key': `${id || path}-${Date.now()}`,
       },
-      body: '{}',
+      body: JSON.stringify(body),
     });
     setBusyId('');
     if (!res.ok) {
@@ -144,6 +266,54 @@ export default function OwnerDeskToday() {
     }
     setNotice(okMessage);
     await load();
+  };
+
+  const availableStaff = (data?.salon?.staff || []).filter((person) => person.id && !person.on_leave);
+  const chairCountNow = Math.max(1, Number(data?.salon?.chairs || 1));
+  const needsStartSheet = chairCountNow > 1 || availableStaff.length > 0;
+
+  const closeStartSheet = () => {
+    setStartEntry(null);
+    setStartChair(null);
+    setStartStaffId(null);
+  };
+
+  const requestStart = (entry: QueueEntry) => {
+    if (!needsStartSheet) {
+      void act(`/api/owner/queue/${entry.id}/start`, 'Started', entry.id, { chair_no: 1 });
+      return;
+    }
+    const free = Array.from({ length: chairCountNow }, (_, i) => i + 1).filter((n) => {
+      const busy = new Set(
+        (data?.entries || [])
+          .filter((row) => row.status === 'in_service' && row.chair_no)
+          .map((row) => Number(row.chair_no)),
+      );
+      return !busy.has(n);
+    });
+    setStartChair(chairCountNow <= 1 ? 1 : free.length === 1 ? free[0] : null);
+    setStartStaffId(availableStaff.length === 1 ? availableStaff[0].id : null);
+    setStartEntry(entry);
+  };
+
+  const confirmStart = async (overrides?: { chairNo?: number; staffId?: string | null }) => {
+    if (!startEntry) return;
+    const chairNo = overrides?.chairNo ?? startChair ?? (chairCountNow <= 1 ? 1 : null);
+    const staffId = overrides?.staffId !== undefined ? overrides.staffId : startStaffId;
+    if (chairCountNow > 1 && !chairNo) {
+      setError(t('owner.pickChair'));
+      return;
+    }
+    if (availableStaff.length > 0 && !staffId) {
+      setError(t('owner.pickStylist'));
+      return;
+    }
+    const entryId = startEntry.id;
+    closeStartSheet();
+    await act(`/api/owner/queue/${entryId}/start`, 'Started', entryId, {
+      chair_no: chairNo || 1,
+      ...(staffId ? { staff_id: staffId } : {}),
+    });
   };
 
   const setStatus = async (live_status: LiveStatus) => {
@@ -173,10 +343,60 @@ export default function OwnerDeskToday() {
     await load();
   };
 
+  const openCollect = (entry: QueueEntry) => {
+    setCollectEntry(entry);
+    setCollectAmount(String(entry.price_inr ?? 0));
+  };
+
+  const confirmCollect = async () => {
+    if (!collectEntry) return;
+    const parsed = Number(String(collectAmount).replace(/[^\d]/g, ''));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setError('Enter a valid amount');
+      return;
+    }
+    const { token, headers } = await bearer('owner_token');
+    if (!token) {
+      router.replace('/owner/login');
+      return;
+    }
+    setBusyId(collectEntry.id);
+    setError('');
+    const res = await api(`/api/owner/queue/${collectEntry.id}/collect`, {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'Content-Type': 'application/json',
+        'Idempotency-Key': `collect-${collectEntry.id}-${Date.now()}`,
+      },
+      body: JSON.stringify({ amount_inr: parsed }),
+    });
+    setBusyId('');
+    if (!res.ok) {
+      setError(res.error || 'Could not record money');
+      return;
+    }
+    setCollectEntry(null);
+    setNotice('Money recorded');
+    await load();
+  };
+
+  const openWalkIn = () => {
+    setWalkName('');
+    setWalkPhone('');
+    setWalkOpen(true);
+  };
+
   const addWalkIn = async (serviceId: string) => {
     const { token, headers } = await bearer('owner_token');
     if (!token) {
       router.replace('/owner/login');
+      return;
+    }
+    const name = walkName.trim();
+    const phone = walkPhone.replace(/\D/g, '');
+    if (phone && !/^[6-9]\d{9}$/.test(phone)) {
+      setError('Phone must be 10 digits starting with 6-9');
       return;
     }
     setBusyId(`walk:${serviceId}`);
@@ -187,10 +407,17 @@ export default function OwnerDeskToday() {
         'Content-Type': 'application/json',
         'Idempotency-Key': `walk-${Date.now()}`,
       },
-      body: JSON.stringify({ service_id: serviceId }),
+      body: JSON.stringify({
+        service_id: serviceId,
+        ...(name ? { customer_name: name } : {}),
+        ...(phone ? { customer_phone: phone } : {}),
+      }),
     });
     setBusyId('');
     setWalkOpen(false);
+    setWalkName('');
+    setWalkPhone('');
+    Keyboard.dismiss();
     if (!res.ok) {
       setError(res.error || 'Could not add walk-in');
       return;
@@ -199,12 +426,169 @@ export default function OwnerDeskToday() {
     await load();
   };
 
+  const changePassword = async () => {
+    if (currentPassword.length < 1) {
+      setError('Enter your current password');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setError('New password must be at least 8 characters');
+      return;
+    }
+    const { token, headers } = await bearer('owner_token');
+    if (!token) {
+      router.replace('/owner/login');
+      return;
+    }
+    setBusyId('password');
+    setError('');
+    const res = await api('/api/owner/change-password', {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+    });
+    setBusyId('');
+    if (!res.ok) {
+      setError(res.error || 'Could not change password');
+      return;
+    }
+    setPasswordOpen(false);
+    setCurrentPassword('');
+    setNewPassword('');
+    setNotice(t('owner.passwordChanged'));
+  };
+
+  const isBookedWaiting = (entry: QueueEntry) => (
+    entry.status === 'waiting'
+    && entry.source === 'appointment'
+    && Boolean(entry.booking_id)
+  );
+
+  const openChangeTime = (entry: QueueEntry) => {
+    setCancelEntry(null);
+    setPickedSlot(null);
+    setSlotDate(nextDays()[0].date);
+    setSlots([]);
+    setChangeEntry(entry);
+  };
+
+  const openCancelVisit = (entry: QueueEntry) => {
+    setChangeEntry(null);
+    setCancelEntry(entry);
+  };
+
+  useEffect(() => {
+    const salonId = data?.salon?.id;
+    if (!changeEntry || !salonId) {
+      return;
+    }
+    let active = true;
+    setSlotsLoading(true);
+    api<{ start_at: string; state?: string }[]>(`/api/salons/${salonId}/slots?date=${slotDate}`).then((res) => {
+      if (!active) return;
+      setSlotsLoading(false);
+      setSlots(res.ok && Array.isArray(res.data) ? res.data : []);
+      if (!res.ok) setError(res.error || 'Could not load times');
+    });
+    return () => { active = false; };
+  }, [changeEntry, slotDate, data?.salon?.id]);
+
+  const confirmChangeTime = async () => {
+    if (!changeEntry?.booking_id || !pickedSlot) {
+      setError(t('owner.pickNewTime'));
+      return;
+    }
+    const bookingId = changeEntry.booking_id;
+    const entryId = changeEntry.id;
+    setBusyId(entryId);
+    setError('');
+    const { token, headers } = await bearer('owner_token');
+    if (!token) {
+      router.replace('/owner/login');
+      return;
+    }
+    const res = await api(`/api/owner/bookings/${bookingId}/reschedule`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ start_at: pickedSlot.start_at }),
+    });
+    setBusyId('');
+    if (!res.ok) {
+      setError(res.error || 'Could not change time');
+      return;
+    }
+    setChangeEntry(null);
+    setPickedSlot(null);
+    setNotice(t('owner.timeChanged'));
+    await load();
+  };
+
+  const confirmCancelVisit = async () => {
+    if (!cancelEntry?.booking_id) return;
+    const bookingId = cancelEntry.booking_id;
+    const entryId = cancelEntry.id;
+    setBusyId(entryId);
+    setError('');
+    const { token, headers } = await bearer('owner_token');
+    if (!token) {
+      router.replace('/owner/login');
+      return;
+    }
+    const res = await api(`/api/owner/bookings/${bookingId}/cancel`, {
+      method: 'POST',
+      headers,
+    });
+    setBusyId('');
+    if (!res.ok) {
+      setError(res.error || 'Could not cancel visit');
+      return;
+    }
+    setCancelEntry(null);
+    setNotice(t('owner.visitCancelled'));
+    await load();
+  };
+
   const salon = data?.salon;
-  const entries = data?.entries || [];
+  const rawEntries = data?.entries || [];
+  // In chair first, then waiting in join order (#1 = next Start).
+  const entries = rawEntries.slice().sort((a, b) => {
+    const rank = (status: string) => (status === 'in_service' ? 0 : status === 'waiting' ? 1 : 2);
+    const diff = rank(a.status) - rank(b.status);
+    if (diff !== 0) return diff;
+    return 0;
+  });
+  const waitingOrder = new Map<string, number>();
+  entries.filter((row) => row.status === 'waiting').forEach((row, index) => {
+    waitingOrder.set(row.id, index + 1);
+  });
+  const chairCount = Math.max(1, Number(salon?.chairs || 1));
+  const busyChairs = new Set(
+    entries
+      .filter((row) => row.status === 'in_service' && row.chair_no)
+      .map((row) => Number(row.chair_no)),
+  );
+  const freeChairs = Array.from({ length: chairCount }, (_, i) => i + 1).filter((n) => !busyChairs.has(n));
   const needsPay = data?.needs_payment || [];
+  const recentNoShows = data?.recent_no_shows || [];
   const liveStatus = (salon?.live_status || 'closed') as LiveStatus;
   const services = salon?.services || [];
   const defaultServiceId = salon?.default_service_id || services[0]?.id;
+  const startTitle = availableStaff.length > 0 && chairCount > 1
+    ? t('owner.startSheetTitle')
+    : availableStaff.length > 0
+      ? t('owner.pickStylist')
+      : t('owner.pickChair');
+  const startHint = startEntry
+    ? availableStaff.length > 0
+      ? t('owner.pickStylistHint', { name: startEntry.customer_name })
+      : t('owner.pickChairHint', { name: startEntry.customer_name })
+    : '';
+  const canConfirmStart = Boolean(
+    startEntry
+    && (chairCount <= 1 || startChair)
+    && (availableStaff.length === 0 || startStaffId)
+    && (chairCount <= 1 || freeChairs.length > 0),
+  );
 
   return (
     <SafeAreaView style={styles.container}>
@@ -223,47 +607,14 @@ export default function OwnerDeskToday() {
           right={(
             <View style={styles.headerRight}>
               <LanguageSwitcher />
-              <View style={styles.profileAnchor}>
-                <TouchableOpacity
-                  style={styles.round}
-                  onPress={() => setProfileMenuOpen((open) => !open)}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('owner.account')}
-                >
-                  <Ionicons name="person-circle-outline" size={22} color="#1E2C26" />
-                </TouchableOpacity>
-                {profileMenuOpen ? (
-                  <View style={styles.profileMenu}>
-                    <TouchableOpacity
-                      style={styles.profileMenuAction}
-                      onPress={() => { setProfileMenuOpen(false); router.push('/owner/salon'); }}
-                      accessibilityRole="button"
-                      accessibilityLabel={salon?.name ? t('owner.settings') : 'Add your salon'}
-                    >
-                      <Ionicons name="settings-outline" size={18} color="#1E2C26" />
-                      <Text style={styles.profileMenuText}>{salon?.name ? t('owner.settings') : 'Add your salon'}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.profileMenuAction}
-                      onPress={() => { setProfileMenuOpen(false); router.replace('/'); }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('owner.customerApp')}
-                    >
-                      <Ionicons name="compass-outline" size={18} color="#1E2C26" />
-                      <Text style={styles.profileMenuText}>{t('owner.customerApp')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.profileMenuAction}
-                      onPress={() => { setProfileMenuOpen(false); void logout(); }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('owner.signOut')}
-                    >
-                      <Ionicons name="log-out-outline" size={18} color="#9C4034" />
-                      <Text style={styles.profileMenuTextDanger}>{t('owner.signOut')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-              </View>
+              <TouchableOpacity
+                style={styles.round}
+                onPress={() => setProfileMenuOpen(true)}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.account')}
+              >
+                <Ionicons name="person-circle-outline" size={22} color="#1E2C26" />
+              </TouchableOpacity>
             </View>
           )}
         />
@@ -324,17 +675,77 @@ export default function OwnerDeskToday() {
           const primaryKey = entry.status === 'waiting' ? 'start' : entry.status === 'in_service' ? 'done' : '';
           const primaryLabel = primaryKey === 'start' ? t('owner.start') : primaryKey === 'done' ? t('owner.done') : '';
           const amount = inr(entry.price_inr);
+          const queueNum = entry.status === 'waiting' ? waitingOrder.get(entry.id) : undefined;
+          const isNext = queueNum === 1;
+          const statusLabel = entry.status === 'waiting' && queueNum
+            ? t('owner.queueWaiting', { n: queueNum })
+            : entry.status === 'waiting'
+              ? t('owner.waiting')
+              : entry.status === 'in_service'
+                ? t('owner.inChair')
+                : entry.status;
+          const waitingLabel = isNext
+            ? `${t('owner.nextUp')} · ${t('owner.waiting')}`
+            : t('owner.waiting');
           return (
-            <View key={entry.id} style={[styles.card, entry.status === 'in_service' && styles.cardActive, entry.prompt_done && styles.cardWarn]}>
+            <View
+              key={entry.id}
+              style={[
+                styles.card,
+                entry.status === 'waiting' && styles.cardWaiting,
+                entry.status === 'in_service' && styles.cardActive,
+                isNext && styles.cardNext,
+                entry.prompt_done && styles.cardWarn,
+              ]}
+              accessibilityLabel={statusLabel}
+            >
               <View style={styles.cardTop}>
-                <Text style={styles.cardLabel}>
-                  {entry.status === 'waiting' ? t('owner.waiting') : entry.status === 'in_service' ? t('owner.inChair') : entry.status}
-                </Text>
+                <View style={styles.cardLabelRow}>
+                  {queueNum ? (
+                    <View style={[styles.queueBadge, isNext && styles.queueBadgeNext]}>
+                      <Text style={[styles.queueBadgeText, isNext && styles.queueBadgeTextNext]}>{t('owner.queueNum', { n: queueNum })}</Text>
+                    </View>
+                  ) : null}
+                  {entry.status === 'in_service' ? (
+                    chairCount > 1 ? (
+                      <ChairSeatRow
+                        chairCount={chairCount}
+                        activeChair={entry.chair_no}
+                        busyChairs={busyChairs}
+                        label={
+                          entry.chair_no
+                            ? t('owner.chairInService', { n: entry.chair_no })
+                            : t('owner.inChair')
+                        }
+                      />
+                    ) : (
+                      <View style={styles.inChairPill}>
+                        <Ionicons name="cut-outline" size={13} color="#1E2C26" />
+                        <Text style={styles.inChairPillText}>{t('owner.inChair')}</Text>
+                      </View>
+                    )
+                  ) : (
+                    <Text style={[styles.cardLabel, isNext && styles.cardLabelNext]}>
+                      {entry.status === 'waiting' ? waitingLabel : entry.status}
+                    </Text>
+                  )}
+                </View>
                 <Text style={styles.cardPrice}>{amount}</Text>
               </View>
               <Text style={styles.cardName}>{entry.customer_name}</Text>
+              {entry.reference ? (
+                <Text style={styles.cardRef}>{t('owner.ref', { ref: entry.reference })}</Text>
+              ) : null}
+              {entry.staff_name ? (
+                <Text style={styles.cardRef}>{t('owner.withStylist', { name: entry.staff_name })}</Text>
+              ) : null}
+              {entry.source === 'appointment' && (entry.reserved_start_at || entry.estimated_start_at) ? (
+                <Text style={styles.cardRef}>
+                  {t('owner.bookedFor', { when: formatWhen(String(entry.reserved_start_at || entry.estimated_start_at)) })}
+                </Text>
+              ) : null}
               <Text style={styles.cardService} numberOfLines={2}>
-                {entry.source === 'walk_in' ? `${t('owner.walkIn')} · ` : entry.source === 'appointment' ? 'Booked · ' : ''}
+                {entry.source === 'walk_in' ? `${t('owner.walkIn')} · ` : entry.source === 'appointment' ? `${t('owner.booked')} · ` : ''}
                 {entry.service_name || 'Service'} · {entry.duration_min} min
               </Text>
               {entry.prompt_done ? (
@@ -348,34 +759,59 @@ export default function OwnerDeskToday() {
                       accessibilityRole="button"
                       accessibilityLabel={t('owner.extend')}
                     >
+                      <Ionicons name="time-outline" size={18} color="#1E2C26" />
                       <Text style={styles.secondaryBtnText}>{t('owner.extend')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={styles.primaryBtn}
+                      style={styles.doneBtn}
                       onPress={() => act(`/api/owner/queue/${entry.id}/done`, 'Visit finished', entry.id)}
                       disabled={Boolean(busyId)}
                       accessibilityRole="button"
                       accessibilityLabel={t('owner.done')}
                     >
-                      <Text style={styles.primaryBtnText}>{busyId === entry.id ? '…' : t('owner.done')}</Text>
+                      <Ionicons name="checkmark-circle" size={20} color="#1E2C26" />
+                      <Text style={styles.doneBtnText}>{busyId === entry.id ? '…' : t('owner.done')}</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
               ) : (
                 <View style={styles.cardActions}>
-                  {primaryKey ? (
+                  {primaryKey === 'start' ? (
                     <TouchableOpacity
-                      style={styles.primaryBtn}
-                      onPress={() => act(
-                        `/api/owner/queue/${entry.id}/${primaryKey}`,
-                        primaryKey === 'start' ? 'Started' : 'Visit finished',
-                        entry.id,
-                      )}
+                      style={styles.startBtn}
+                      onPress={() => requestStart(entry)}
                       disabled={Boolean(busyId)}
                       accessibilityRole="button"
                       accessibilityLabel={primaryLabel}
                     >
-                      <Text style={styles.primaryBtnText}>{busyId === entry.id ? '…' : primaryLabel}</Text>
+                      <Ionicons name="play" size={16} color="#F7F1E8" />
+                      <Text style={styles.startBtnText}>{busyId === entry.id ? '…' : primaryLabel}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {primaryKey === 'done' ? (
+                    <TouchableOpacity
+                      style={styles.doneBtn}
+                      onPress={() => act(`/api/owner/queue/${entry.id}/done`, 'Visit finished', entry.id)}
+                      disabled={Boolean(busyId)}
+                      accessibilityRole="button"
+                      accessibilityLabel={primaryLabel}
+                    >
+                      <Ionicons name="checkmark-circle" size={18} color="#1E2C26" />
+                      <Text style={styles.doneBtnText}>{busyId === entry.id ? '…' : primaryLabel}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {dialablePhone(entry.customer_phone) ? (
+                    <TouchableOpacity
+                      style={styles.callBtn}
+                      onPress={() => {
+                        const phone = dialablePhone(entry.customer_phone);
+                        if (phone) void Linking.openURL(`tel:${phone}`);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('owner.call')}
+                    >
+                      <Ionicons name="call-outline" size={16} color="#1E2C26" />
+                      <Text style={styles.callBtnText}>{t('owner.call')}</Text>
                     </TouchableOpacity>
                   ) : null}
                   {entry.status === 'waiting' ? (
@@ -386,11 +822,36 @@ export default function OwnerDeskToday() {
                       accessibilityRole="button"
                       accessibilityLabel={t('owner.didntCome')}
                     >
+                      <Ionicons name="close-circle-outline" size={16} color="#9C4034" />
                       <Text style={styles.ghostBtnText}>{t('owner.didntCome')}</Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
               )}
+              {isBookedWaiting(entry) ? (
+                <View style={styles.bookedActions}>
+                  <TouchableOpacity
+                    style={styles.secondaryBtn}
+                    onPress={() => openChangeTime(entry)}
+                    disabled={Boolean(busyId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('owner.changeTime')}
+                  >
+                    <Ionicons name="time-outline" size={16} color="#1E2C26" />
+                    <Text style={styles.secondaryBtnText}>{t('owner.changeTime')}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={styles.cancelVisitBtn}
+                    onPress={() => openCancelVisit(entry)}
+                    disabled={Boolean(busyId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('owner.cancelVisit')}
+                  >
+                    <Ionicons name="trash-outline" size={16} color="#9C4034" />
+                    <Text style={styles.cancelVisitBtnText}>{t('owner.cancelVisit')}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : null}
             </View>
           );
         })}
@@ -401,16 +862,47 @@ export default function OwnerDeskToday() {
             {needsPay.map((entry) => (
               <View key={`pay-${entry.id}`} style={[styles.card, styles.cardPay]}>
                 <Text style={styles.cardName}>{entry.customer_name}</Text>
-                <Text style={styles.cardService}>{entry.service_name} · {inr(entry.price_inr)}</Text>
+                {entry.reference ? (
+                  <Text style={styles.cardRef}>{t('owner.ref', { ref: entry.reference })}</Text>
+                ) : null}
+                <Text style={styles.cardService}>{entry.service_name} · booked {inr(entry.price_inr)}</Text>
                 <TouchableOpacity
-                  style={styles.primaryBtn}
-                  onPress={() => act(`/api/owner/queue/${entry.id}/collect`, 'Money recorded', entry.id)}
+                  style={styles.collectBtn}
+                  onPress={() => openCollect(entry)}
                   disabled={Boolean(busyId)}
                   accessibilityRole="button"
                   accessibilityLabel={t('owner.gotMoney', { price: entry.price_inr })}
                 >
-                  <Text style={styles.primaryBtnText}>
+                  <Ionicons name="cash-outline" size={18} color="#8A5A32" />
+                  <Text style={styles.collectBtnText}>
                     {busyId === entry.id ? '…' : t('owner.gotMoney', { price: entry.price_inr })}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {recentNoShows.length ? (
+          <View style={styles.paySection}>
+            <Text style={styles.sectionTitle}>{t('owner.recentNoShows')}</Text>
+            {recentNoShows.map((entry) => (
+              <View key={`noshow-${entry.id}`} style={[styles.card, styles.cardNoShow]}>
+                <Text style={styles.cardName}>{entry.customer_name}</Text>
+                {entry.reference ? (
+                  <Text style={styles.cardRef}>{t('owner.ref', { ref: entry.reference })}</Text>
+                ) : null}
+                <Text style={styles.cardService}>{entry.service_name || 'Service'}</Text>
+                <TouchableOpacity
+                  style={styles.undoBtn}
+                  onPress={() => act(`/api/owner/queue/${entry.id}/undo-no-show`, t('owner.undoNoShowDone'), entry.id)}
+                  disabled={Boolean(busyId)}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('owner.undoNoShow')}
+                >
+                  <Ionicons name="arrow-undo-outline" size={16} color="#1E2C26" />
+                  <Text style={styles.undoBtnText}>
+                    {busyId === entry.id ? '…' : t('owner.undoNoShow')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -423,13 +915,7 @@ export default function OwnerDeskToday() {
         <View style={styles.fabBar}>
           <TouchableOpacity
             style={styles.fab}
-            onPress={() => {
-              if (services.length <= 1 && defaultServiceId) {
-                void addWalkIn(defaultServiceId);
-                return;
-              }
-              setWalkOpen(true);
-            }}
+            onPress={openWalkIn}
             disabled={Boolean(busyId)}
             accessibilityRole="button"
             accessibilityLabel={t('owner.walkIn')}
@@ -440,33 +926,627 @@ export default function OwnerDeskToday() {
         </View>
       ) : null}
 
-      <Modal visible={walkOpen} transparent animationType="slide" onRequestClose={() => setWalkOpen(false)}>
+      <Modal
+        visible={profileMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setProfileMenuOpen(false)}
+      >
+        <View style={styles.accountModalRoot}>
+          <Pressable
+            style={styles.accountBackdrop}
+            onPress={() => setProfileMenuOpen(false)}
+            accessibilityRole="button"
+            accessibilityLabel={t('owner.cancel')}
+          />
+          <View style={[styles.profileMenu, { top: Math.max(12, insets.top + 8) }]}>
+            <TouchableOpacity
+              style={styles.profileMenuAction}
+              onPress={() => { setProfileMenuOpen(false); router.push('/owner/salon'); }}
+              accessibilityRole="button"
+              accessibilityLabel={salon?.name ? t('owner.settings') : 'Add your salon'}
+            >
+              <Ionicons name="settings-outline" size={18} color="#1E2C26" />
+              <Text style={styles.profileMenuText}>{salon?.name ? t('owner.settings') : 'Add your salon'}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.profileMenuAction}
+              onPress={() => {
+                setProfileMenuOpen(false);
+                setCurrentPassword('');
+                setNewPassword('');
+                setPasswordOpen(true);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.changePassword')}
+            >
+              <Ionicons name="key-outline" size={18} color="#1E2C26" />
+              <Text style={styles.profileMenuText}>{t('owner.changePassword')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.profileMenuAction}
+              onPress={() => {
+                setProfileMenuOpen(false);
+                void setEntryRole('customer');
+                router.replace('/discover');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.customerApp')}
+            >
+              <Ionicons name="compass-outline" size={18} color="#1E2C26" />
+              <Text style={styles.profileMenuText}>{t('owner.customerApp')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.profileMenuAction}
+              onPress={() => {
+                setProfileMenuOpen(false);
+                void clearEntryRole();
+                router.replace('/?choose=1');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.switchRole')}
+            >
+              <Ionicons name="swap-horizontal-outline" size={18} color="#1E2C26" />
+              <Text style={styles.profileMenuText}>{t('owner.switchRole')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.profileMenuAction}
+              onPress={() => {
+                setProfileMenuOpen(false);
+                router.push('/support?from=owner');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.support')}
+            >
+              <Ionicons name="help-circle-outline" size={18} color="#1E2C26" />
+              <Text style={styles.profileMenuText}>{t('owner.support')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.profileMenuAction}
+              onPress={() => { setProfileMenuOpen(false); void logout(); }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.signOut')}
+            >
+              <Ionicons name="log-out-outline" size={18} color="#9C4034" />
+              <Text style={styles.profileMenuTextDanger}>{t('owner.signOut')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Boolean(startEntry)}
+        transparent
+        animationType="slide"
+        onRequestClose={closeStartSheet}
+      >
         <View style={styles.sheetBg}>
-          <Pressable style={styles.sheetBackdrop} onPress={() => setWalkOpen(false)} />
-          <View style={styles.sheet}>
-            <Text style={styles.sheetTitle}>{t('owner.walkSheet')}</Text>
-            <Text style={styles.sheetHint}>{t('owner.walkHint')}</Text>
-            {services.map((service) => (
-              <TouchableOpacity
-                key={service.id}
-                style={[styles.serviceRow, service.id === defaultServiceId && styles.serviceRowOn]}
-                onPress={() => addWalkIn(service.id)}
-                disabled={Boolean(busyId)}
-                accessibilityRole="button"
-                accessibilityLabel={service.name}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.serviceName}>{service.name}</Text>
-                  <Text style={styles.serviceMeta}>{service.duration_min} min · {inr(service.price_inr)}</Text>
+          <Pressable style={styles.sheetBackdrop} onPress={closeStartSheet} />
+          <View
+            style={[
+              styles.sheet,
+              { paddingBottom: Math.max(16, insets.bottom + 8) },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>{startTitle}</Text>
+            {startHint ? <Text style={styles.sheetHint}>{startHint}</Text> : null}
+
+            {chairCount > 1 ? (
+              <>
+                <Text style={styles.sheetSectionLabel}>{t('owner.pickChair')}</Text>
+                {freeChairs.length === 0 ? (
+                  <Text style={styles.sheetHint}>{t('owner.allChairsBusy')}</Text>
+                ) : (
+                  <View style={styles.chairGrid}>
+                    {freeChairs.map((chairNo) => {
+                      const selected = startChair === chairNo;
+                      return (
+                        <TouchableOpacity
+                          key={chairNo}
+                          style={[styles.pickChip, selected && styles.pickChipOn]}
+                          onPress={() => setStartChair(chairNo)}
+                          disabled={Boolean(busyId)}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          accessibilityLabel={t('owner.chairN', { n: chairNo })}
+                        >
+                          <Text style={[styles.pickChipText, selected && styles.pickChipTextOn]}>
+                            {t('owner.chairN', { n: chairNo })}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                )}
+              </>
+            ) : null}
+
+            {availableStaff.length > 0 ? (
+              <>
+                <Text style={styles.sheetSectionLabel}>{t('owner.pickStylist')}</Text>
+                <View style={styles.chairGrid}>
+                  {availableStaff.map((person) => {
+                    const selected = startStaffId === person.id;
+                    return (
+                      <TouchableOpacity
+                        key={person.id}
+                        style={[styles.pickChip, selected && styles.pickChipOn]}
+                        onPress={() => setStartStaffId(person.id)}
+                        disabled={Boolean(busyId)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={person.name}
+                      >
+                        <Ionicons
+                          name="person-outline"
+                          size={14}
+                          color={selected ? '#F7F1E8' : '#1E2C26'}
+                        />
+                        <Text style={[styles.pickChipText, selected && styles.pickChipTextOn]}>
+                          {person.name}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
                 </View>
-                {service.id === defaultServiceId ? <Text style={styles.defaultTag}>{t('owner.usual')}</Text> : null}
-              </TouchableOpacity>
-            ))}
-            <TouchableOpacity style={styles.sheetCancel} onPress={() => setWalkOpen(false)} accessibilityRole="button" accessibilityLabel={t('owner.cancel')}>
+              </>
+            ) : null}
+
+            <TouchableOpacity
+              style={[styles.startConfirmBtn, !canConfirmStart && styles.disabled]}
+              onPress={() => { void confirmStart(); }}
+              disabled={!canConfirmStart || Boolean(busyId)}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.start')}
+            >
+              <Ionicons name="play" size={16} color="#F7F1E8" />
+              <Text style={styles.startConfirmBtnText}>
+                {busyId === startEntry?.id ? '…' : t('owner.start')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.sheetCancel}
+              onPress={closeStartSheet}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.cancel')}
+            >
               <Text style={styles.sheetCancelText}>{t('owner.cancel')}</Text>
             </TouchableOpacity>
           </View>
         </View>
+      </Modal>
+
+      <Modal
+        visible={walkOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => { Keyboard.dismiss(); setWalkOpen(false); }}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => {
+              if (keyboardHeight > 0) {
+                Keyboard.dismiss();
+                return;
+              }
+              setWalkOpen(false);
+            }}
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                marginBottom: keyboardHeight,
+                paddingBottom: keyboardHeight > 0 ? 12 : Math.max(16, insets.bottom + 8),
+                maxHeight: Math.max(320, windowHeight - keyboardHeight - 24),
+              },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>{t('owner.walkSheet')}</Text>
+            <Text style={styles.sheetHint}>{t('owner.walkHint')}</Text>
+            <Text style={styles.amountLabel}>{t('owner.walkName')}</Text>
+            <TextInput
+              style={styles.walkNameInput}
+              value={walkName}
+              onChangeText={setWalkName}
+              placeholder={t('owner.walkNamePlaceholder')}
+              placeholderTextColor="#8A837A"
+              autoCapitalize="words"
+              autoCorrect={false}
+              returnKeyType="next"
+              blurOnSubmit={false}
+              accessibilityLabel={t('owner.walkName')}
+              maxLength={80}
+            />
+            <Text style={styles.amountLabel}>{t('owner.walkPhone')}</Text>
+            <TextInput
+              style={styles.walkNameInput}
+              value={walkPhone}
+              onChangeText={setWalkPhone}
+              placeholder={t('owner.walkPhonePlaceholder')}
+              placeholderTextColor="#8A837A"
+              keyboardType="phone-pad"
+              inputMode="tel"
+              autoCorrect={false}
+              returnKeyType="done"
+              blurOnSubmit
+              onSubmitEditing={() => Keyboard.dismiss()}
+              accessibilityLabel={t('owner.walkPhone')}
+              maxLength={10}
+            />
+            <ScrollView
+              style={styles.walkServiceList}
+              contentContainerStyle={styles.walkServiceListContent}
+              keyboardShouldPersistTaps="handled"
+              nestedScrollEnabled
+              showsVerticalScrollIndicator
+            >
+              {services.map((service) => (
+                <TouchableOpacity
+                  key={service.id}
+                  style={[styles.serviceRow, service.id === defaultServiceId && styles.serviceRowOn]}
+                  onPress={() => {
+                    Keyboard.dismiss();
+                    void addWalkIn(service.id);
+                  }}
+                  disabled={Boolean(busyId)}
+                  accessibilityRole="button"
+                  accessibilityLabel={service.name}
+                >
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.serviceName}>{service.name}</Text>
+                    <Text style={styles.serviceMeta}>{service.duration_min} min · {inr(service.price_inr)}</Text>
+                  </View>
+                  {service.id === defaultServiceId ? <Text style={styles.defaultTag}>{t('owner.usual')}</Text> : null}
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+            <TouchableOpacity
+              style={styles.sheetCancel}
+              onPress={() => {
+                Keyboard.dismiss();
+                setWalkOpen(false);
+                setWalkName('');
+                setWalkPhone('');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.cancel')}
+            >
+              <Text style={styles.sheetCancelText}>{t('owner.cancel')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={passwordOpen}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          Keyboard.dismiss();
+          setPasswordOpen(false);
+          setCurrentPassword('');
+          setNewPassword('');
+        }}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => {
+              if (keyboardHeight > 0) {
+                Keyboard.dismiss();
+                return;
+              }
+              setPasswordOpen(false);
+              setCurrentPassword('');
+              setNewPassword('');
+            }}
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                marginBottom: keyboardHeight,
+                paddingBottom: keyboardHeight > 0 ? 12 : Math.max(16, insets.bottom + 8),
+              },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>{t('owner.changePassword')}</Text>
+            <Text style={styles.sheetHint}>{t('owner.changePasswordHint')}</Text>
+            <Text style={styles.amountLabel}>{t('owner.currentPassword')}</Text>
+            <TextInput
+              style={styles.walkNameInput}
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              placeholder={t('owner.currentPassword')}
+              placeholderTextColor="#8A837A"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="password"
+              returnKeyType="next"
+              accessibilityLabel={t('owner.currentPassword')}
+            />
+            <Text style={styles.amountLabel}>{t('owner.newPassword')}</Text>
+            <TextInput
+              style={styles.walkNameInput}
+              value={newPassword}
+              onChangeText={setNewPassword}
+              placeholder={t('owner.newPasswordHint')}
+              placeholderTextColor="#8A837A"
+              secureTextEntry
+              autoCapitalize="none"
+              autoCorrect={false}
+              textContentType="newPassword"
+              returnKeyType="done"
+              blurOnSubmit
+              onSubmitEditing={() => {
+                Keyboard.dismiss();
+                void changePassword();
+              }}
+              accessibilityLabel={t('owner.newPassword')}
+            />
+            <TouchableOpacity
+              style={[styles.startConfirmBtn, Boolean(busyId) && styles.disabled]}
+              onPress={() => {
+                Keyboard.dismiss();
+                void changePassword();
+              }}
+              disabled={Boolean(busyId)}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.savePassword')}
+            >
+              <Ionicons name="checkmark" size={18} color="#F7F1E8" />
+              <Text style={styles.startConfirmBtnText}>
+                {busyId === 'password' ? '…' : t('owner.savePassword')}
+              </Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.sheetCancel}
+              onPress={() => {
+                Keyboard.dismiss();
+                setPasswordOpen(false);
+                setCurrentPassword('');
+                setNewPassword('');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('owner.cancel')}
+            >
+              <Text style={styles.sheetCancelText}>{t('owner.cancel')}</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Boolean(changeEntry)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => { setChangeEntry(null); setPickedSlot(null); }}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => { setChangeEntry(null); setPickedSlot(null); }} />
+          <View
+            style={[
+              styles.sheet,
+              {
+                paddingBottom: Math.max(16, insets.bottom + 8),
+                maxHeight: Math.max(360, windowHeight - 48),
+              },
+            ]}
+          >
+            <Text style={styles.sheetTitle}>{t('owner.changeTime')}</Text>
+            <Text style={styles.sheetHint}>
+              {changeEntry
+                ? t('owner.changeTimeHint', { name: changeEntry.customer_name })
+                : t('owner.changeTime')}
+            </Text>
+            <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={styles.walkServiceList}>
+              <ChipRow inset={false}>
+                {bookingDays.map((day) => (
+                  <TouchableOpacity
+                    key={day.date}
+                    style={[styles.dayChip, slotDate === day.date && styles.dayChipOn]}
+                    onPress={() => { setSlotDate(day.date); setPickedSlot(null); }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: slotDate === day.date }}
+                    accessibilityLabel={day.label}
+                  >
+                    <Text style={[styles.dayChipText, slotDate === day.date && styles.dayChipTextOn]}>{day.label}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ChipRow>
+              {slotsLoading ? <ActivityIndicator color="#1E2C26" style={{ marginVertical: 16 }} /> : null}
+              <View style={styles.slotGrid}>
+                {slots.map((slot) => {
+                  const disabled = slot.state === 'full' || slot.state === 'past';
+                  const selected = pickedSlot?.start_at === slot.start_at;
+                  return (
+                    <TouchableOpacity
+                      key={slot.start_at}
+                      style={[styles.slotChip, disabled && styles.disabled, selected && styles.slotChipOn]}
+                      disabled={disabled}
+                      onPress={() => setPickedSlot(slot)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected, disabled }}
+                      accessibilityLabel={formatSlot(slot.start_at)}
+                    >
+                      <Text style={[styles.slotChipText, selected && styles.slotChipTextOn]}>
+                        {formatSlot(slot.start_at)}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+              {!slotsLoading && slots.length === 0 ? (
+                <Text style={styles.sheetHint}>{t('owner.noSlots')}</Text>
+              ) : null}
+            </ScrollView>
+            <View style={styles.formActions}>
+              <TouchableOpacity
+                style={styles.formSecondary}
+                onPress={() => { setChangeEntry(null); setPickedSlot(null); }}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.cancel')}
+              >
+                <Text style={styles.formSecondaryText}>{t('owner.cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.formPrimary, (!pickedSlot || Boolean(busyId)) && styles.disabled]}
+                onPress={() => { void confirmChangeTime(); }}
+                disabled={!pickedSlot || Boolean(busyId)}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.saveTime')}
+              >
+                <Text style={styles.formPrimaryText}>
+                  {busyId === changeEntry?.id ? '…' : t('owner.saveTime')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Boolean(cancelEntry)}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCancelEntry(null)}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable style={styles.sheetBackdrop} onPress={() => setCancelEntry(null)} />
+          <View style={[styles.sheet, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
+            <Text style={styles.sheetTitle}>{t('owner.cancelVisit')}</Text>
+            <Text style={styles.sheetHint}>
+              {cancelEntry
+                ? t('owner.cancelVisitHint', { name: cancelEntry.customer_name })
+                : t('owner.cancelVisit')}
+            </Text>
+            <View style={styles.formActions}>
+              <TouchableOpacity
+                style={styles.formSecondary}
+                onPress={() => setCancelEntry(null)}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.keepVisit')}
+              >
+                <Text style={styles.formSecondaryText}>{t('owner.keepVisit')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.formDanger, Boolean(busyId) && styles.disabled]}
+                onPress={() => { void confirmCancelVisit(); }}
+                disabled={Boolean(busyId)}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.confirmCancelVisit')}
+              >
+                <Text style={styles.formDangerText}>
+                  {busyId === cancelEntry?.id ? '…' : t('owner.confirmCancelVisit')}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
+        visible={Boolean(collectEntry)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => { Keyboard.dismiss(); setCollectEntry(null); }}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => {
+              if (keyboardHeight > 0) {
+                Keyboard.dismiss();
+                return;
+              }
+              setCollectEntry(null);
+            }}
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                marginBottom: keyboardHeight,
+                paddingBottom: keyboardHeight > 0 ? 12 : Math.max(16, insets.bottom + 8),
+                maxHeight: Math.max(280, windowHeight - keyboardHeight - 24),
+              },
+            ]}
+          >
+            <ScrollView
+              keyboardShouldPersistTaps="handled"
+              bounces={false}
+              contentContainerStyle={styles.collectSheetContent}
+            >
+              <Text style={styles.sheetTitle}>{t('owner.collectTitle')}</Text>
+              <Text style={styles.sheetHint}>{t('owner.collectHint')}</Text>
+              {collectEntry ? (
+                <>
+                  <Text style={styles.collectName}>{collectEntry.customer_name}</Text>
+                  {collectEntry.reference ? (
+                    <Text style={styles.cardRef}>{t('owner.ref', { ref: collectEntry.reference })}</Text>
+                  ) : null}
+                  <Text style={styles.serviceMeta}>
+                    {collectEntry.service_name} · booked {inr(collectEntry.price_inr)}
+                  </Text>
+                </>
+              ) : null}
+              <Text style={styles.amountLabel}>{t('owner.amountLabel')}</Text>
+              <TextInput
+                ref={amountRef}
+                style={styles.amountInput}
+                value={collectAmount}
+                onChangeText={setCollectAmount}
+                keyboardType="number-pad"
+                inputMode="numeric"
+                accessibilityLabel={t('owner.amountLabel')}
+                inputAccessoryViewID={Platform.OS === 'ios' ? COLLECT_AMOUNT_ACCESSORY : undefined}
+                returnKeyType="done"
+                blurOnSubmit
+                onSubmitEditing={() => Keyboard.dismiss()}
+              />
+              <TouchableOpacity
+                style={[styles.collectBtn, { marginTop: 4 }, Boolean(busyId) && styles.disabled]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  void confirmCollect();
+                }}
+                disabled={Boolean(busyId)}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.confirmCollect')}
+              >
+                <Ionicons name="cash-outline" size={18} color="#8A5A32" />
+                <Text style={styles.collectBtnText}>
+                  {busyId ? '…' : `${t('owner.confirmCollect')} · ₹${String(collectAmount).replace(/[^\d]/g, '') || '0'}`}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.sheetCancel}
+                onPress={() => { Keyboard.dismiss(); setCollectEntry(null); }}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.cancel')}
+              >
+                <Text style={styles.sheetCancelText}>{t('owner.cancel')}</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+        {Platform.OS === 'ios' ? (
+          <InputAccessoryView nativeID={COLLECT_AMOUNT_ACCESSORY}>
+            <View style={styles.keyboardBar}>
+              <TouchableOpacity
+                onPress={() => Keyboard.dismiss()}
+                accessibilityRole="button"
+                accessibilityLabel="Done"
+                hitSlop={8}
+              >
+                <Text style={styles.keyboardBarDone}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </InputAccessoryView>
+        ) : null}
       </Modal>
     </SafeAreaView>
   );
@@ -476,23 +1556,24 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
   pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, paddingBottom: 110 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  profileAnchor: { position: 'relative', zIndex: 20 },
   round: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', alignItems: 'center', justifyContent: 'center' },
+  accountModalRoot: { flex: 1 },
+  accountBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(30, 44, 38, 0.28)' },
   profileMenu: {
     position: 'absolute',
-    top: 48,
-    right: 0,
-    width: 210,
+    right: 16,
+    width: 220,
     backgroundColor: '#FFFEFB',
     borderRadius: 16,
     borderWidth: 1,
     borderColor: '#E8E0D3',
     paddingVertical: 6,
     shadowColor: '#1E2C26',
-    shadowOpacity: 0.12,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 12,
+    zIndex: 50,
   },
   profileMenuAction: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
   profileMenuText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
@@ -518,53 +1599,303 @@ const styles = StyleSheet.create({
   emptyHeroBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 20, textAlign: 'center' },
   emptyHeroCta: { marginTop: 8, color: '#1E2C26', fontFamily: font.semibold },
   card: {
-    marginTop: 12,
+    marginTop: 10,
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
-    borderColor: '#E8E0D3',
-    borderRadius: 22,
-    padding: 16,
-    gap: 6,
+    borderColor: '#E6DDD0',
+    borderRadius: 18,
+    paddingVertical: 12,
+    paddingHorizontal: 13,
+    gap: 4,
   },
-  cardActive: { borderColor: '#1E2C26', backgroundColor: '#F3F7F3' },
-  cardWarn: { borderColor: '#9A5724', backgroundColor: '#FBF3EA' },
-  cardPay: { backgroundColor: '#F7F4EE' },
-  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  cardLabel: { color: '#9A5724', fontFamily: font.bold, fontSize: 12, letterSpacing: 1 },
-  cardPrice: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 18 },
-  cardName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 24, letterSpacing: -0.4 },
-  cardService: { color: '#5E5952', fontFamily: font.medium, fontSize: 14, lineHeight: 20 },
-  cardActions: { flexDirection: 'row', gap: 8, marginTop: 10 },
+  cardWaiting: { backgroundColor: '#FFFEFB' },
+  cardActive: {
+    borderColor: '#B7CFBC',
+    backgroundColor: '#F0F6F1',
+  },
+  cardNext: { borderColor: '#E2C4A0', borderWidth: 1.5, backgroundColor: '#F8F2E8' },
+  cardWarn: { borderColor: '#E2C4A0', backgroundColor: '#F8F1E7' },
+  cardPay: { backgroundColor: '#F6F0E6', borderColor: '#E2CDB3' },
+  cardNoShow: { backgroundColor: '#F8F2F1', borderColor: '#E6D4D0' },
+  cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  cardLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 },
+  queueBadge: {
+    minWidth: 32,
+    minHeight: 24,
+    paddingHorizontal: 7,
+    borderRadius: 9,
+    backgroundColor: '#EFE0CE',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  queueBadgeNext: { backgroundColor: '#24332C' },
+  queueBadgeText: { color: '#8A5A32', fontFamily: font.extrabold, fontSize: 13, letterSpacing: -0.2 },
+  queueBadgeTextNext: { color: '#F7F1E8' },
+  inChairPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: '#DCE9DF',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  inChairPillText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.5 },
+  seatRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+    maxWidth: '78%',
+  },
+  seat: {
+    minWidth: 28,
+    minHeight: 28,
+    paddingHorizontal: 5,
+    borderRadius: 9,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 2,
+  },
+  seatMine: {
+    backgroundColor: '#2F6B45',
+    borderColor: '#2F6B45',
+  },
+  seatBusy: {
+    backgroundColor: '#DDD5C8',
+    borderColor: '#C9BFB0',
+  },
+  seatFree: {
+    backgroundColor: 'rgba(255,254,251,0.92)',
+    borderColor: '#C2B9AC',
+    borderStyle: 'dashed',
+  },
+  seatNum: {
+    color: '#8A837A',
+    fontFamily: font.extrabold,
+    fontSize: 11,
+    letterSpacing: -0.2,
+  },
+  seatNumMine: { color: '#F4FBF6' },
+  seatNumBusy: { color: '#5E5952' },
+  cardLabel: { color: '#8A837A', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.8, flexShrink: 1 },
+  cardLabelNext: { color: '#9A5724' },
+  cardPrice: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 16 },
+  cardName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 20, letterSpacing: -0.3 },
+  cardRef: { color: '#8A837A', fontFamily: font.semibold, fontSize: 12, marginTop: 1 },
+  cardService: { color: '#5E5952', fontFamily: font.medium, fontSize: 13, lineHeight: 18 },
+  collectName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 18, marginBottom: 2 },
+  amountLabel: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14, marginTop: 14, marginBottom: 6 },
+  amountInput: {
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    paddingHorizontal: 14,
+    color: '#1E2C26',
+    fontFamily: font.bold,
+    fontSize: 20,
+    marginBottom: 12,
+  },
+  walkNameInput: {
+    minHeight: 46,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    paddingHorizontal: 14,
+    color: '#1E2C26',
+    fontFamily: font.semibold,
+    fontSize: 16,
+    marginBottom: 10,
+  },
+  disabled: { opacity: 0.45 },
+  cardActions: { flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'stretch' },
   primaryBtn: {
     flex: 1,
-    minHeight: 52,
-    borderRadius: 18,
+    minHeight: 46,
+    borderRadius: 15,
     backgroundColor: '#1E2C26',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 14,
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
   },
-  primaryBtnText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 17 },
-  secondaryBtn: {
+  primaryBtnText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
+  startBtn: {
     flex: 1,
-    minHeight: 52,
-    borderRadius: 18,
-    backgroundColor: '#D5E6D8',
+    minHeight: 46,
+    borderRadius: 15,
+    backgroundColor: '#24332C',
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
   },
-  secondaryBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
+  startBtnText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
+  doneBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 15,
+    backgroundColor: '#E3EFE6',
+    borderWidth: 1,
+    borderColor: '#BDD2C3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
+  },
+  doneBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
+  collectBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 15,
+    backgroundColor: '#EFE2D0',
+    borderWidth: 1,
+    borderColor: '#E0C9AE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
+    marginTop: 8,
+  },
+  collectBtnText: { color: '#8A5A32', fontFamily: font.bold, fontSize: 15 },
+  secondaryBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 15,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  secondaryBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
+  callBtn: {
+    minHeight: 46,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#D5E0D7',
+    backgroundColor: '#EEF4EF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  callBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
   ghostBtn: {
-    minHeight: 52,
-    paddingHorizontal: 14,
+    minHeight: 46,
+    paddingHorizontal: 11,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#E6D4D0',
+    backgroundColor: '#F9F4F3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 5,
+  },
+  ghostBtnText: { color: '#9C4034', fontFamily: font.semibold, fontSize: 13 },
+  bookedActions: { flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'stretch' },
+  cancelVisitBtn: {
+    flex: 1,
+    minHeight: 46,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#E6D4D0',
+    backgroundColor: '#F9F4F3',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+    paddingHorizontal: 10,
+  },
+  cancelVisitBtnText: { color: '#9C4034', fontFamily: font.semibold, fontSize: 13 },
+  dayChip: {
+    minHeight: 36,
+    paddingHorizontal: 12,
     borderRadius: 18,
+    backgroundColor: '#FFFEFB',
     borderWidth: 1,
     borderColor: '#E8E0D3',
     alignItems: 'center',
     justifyContent: 'center',
+    marginRight: 8,
   },
-  ghostBtnText: { color: '#5E5952', fontFamily: font.semibold },
-  promptBox: { marginTop: 10, gap: 10 },
+  dayChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  dayChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  dayChipTextOn: { color: '#F7F1E8' },
+  slotGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12, marginBottom: 8 },
+  slotChip: {
+    minWidth: 88,
+    minHeight: 42,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  slotChipOn: { backgroundColor: '#24332C', borderColor: '#24332C' },
+  slotChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  slotChipTextOn: { color: '#F7F1E8' },
+  formActions: { flexDirection: 'row', gap: 10, marginTop: 8 },
+  formSecondary: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  formSecondaryText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  formPrimary: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: '#24332C',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  formPrimaryText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
+  formDanger: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 14,
+    backgroundColor: '#9C4034',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  formDangerText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
+  undoBtn: {
+    minHeight: 46,
+    marginTop: 8,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#D5E0D7',
+    backgroundColor: '#EEF4EF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  undoBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  promptBox: { marginTop: 8, gap: 8 },
   promptText: { color: '#9A5724', fontFamily: font.semibold, fontSize: 15 },
   promptActions: { flexDirection: 'row', gap: 8 },
   paySection: { marginTop: 18, gap: 4 },
@@ -594,12 +1925,61 @@ const styles = StyleSheet.create({
     backgroundColor: '#F7F1E8',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    padding: 20,
-    paddingBottom: 28,
+    paddingHorizontal: 20,
+    paddingTop: 20,
     gap: 8,
   },
+  walkServiceList: { flexGrow: 0, flexShrink: 1 },
+  walkServiceListContent: { gap: 8, paddingBottom: 4 },
+  collectSheetContent: { paddingBottom: 8, gap: 4 },
   sheetTitle: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 22 },
   sheetHint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8 },
+  sheetSectionLabel: {
+    color: '#1E2C26',
+    fontFamily: font.semibold,
+    fontSize: 14,
+    marginTop: 6,
+  },
+  chairGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 4, marginBottom: 8 },
+  pickChip: {
+    minWidth: 96,
+    minHeight: 48,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  pickChipOn: {
+    backgroundColor: '#24332C',
+    borderColor: '#24332C',
+  },
+  pickChipText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
+  pickChipTextOn: { color: '#F7F1E8' },
+  startConfirmBtn: {
+    minHeight: 52,
+    borderRadius: 16,
+    backgroundColor: '#24332C',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 4,
+  },
+  startConfirmBtnText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 16 },
+  keyboardBar: {
+    backgroundColor: '#EBE3D6',
+    borderTopWidth: 1,
+    borderTopColor: '#E8E0D3',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    alignItems: 'flex-end',
+  },
+  keyboardBarDone: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
   serviceRow: {
     minHeight: 56,
     borderRadius: 16,

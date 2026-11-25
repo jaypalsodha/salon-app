@@ -46,6 +46,8 @@ class OtpAuthTests(unittest.IsolatedAsyncioTestCase):
         stack.enter_context(patch("app.otp.settings.OTP_DEV_FIXED_CODE", "123456"))
         stack.enter_context(patch("app.otp.settings.OTP_MAX_ATTEMPTS", 5))
         stack.enter_context(patch("app.otp.settings.OTP_REQUEST_PER_PHONE_PER_HOUR", 8))
+        stack.enter_context(patch("app.otp.settings.SMS_PROVIDER", "stub"))
+        stack.enter_context(patch("app.messaging.settings.SMS_PROVIDER", "stub"))
         return stack
 
     async def test_request_returns_dev_code(self):
@@ -56,6 +58,7 @@ class OtpAuthTests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertTrue(result["ok"])
             self.assertEqual(result.get("dev_code"), "123456")
+            self.assertEqual(result.get("sms_provider"), "stub")
             self.assertEqual(len(self.db.otp_challenges.documents), 1)
             self.assertTrue(any(row.get("event") == "otp_sent" for row in self.db.notification_log.documents))
 

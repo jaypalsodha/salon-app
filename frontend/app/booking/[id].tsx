@@ -1,10 +1,11 @@
-import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator } from 'react-native';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView, ActivityIndicator, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { useScreenHeader } from '../../lib/screenHeader';
 import { api, bearer } from '../../lib/api';
+import { directionsUrl } from '../../lib/maps';
 import { colors, font } from '../../lib/theme';
 import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../lib/time';
 import { Banner } from '../../components/Banner';
@@ -151,6 +152,12 @@ export default function BookingPass() {
       : booking.status === 'no_show'
         ? 'Marked as a no-show'
         : 'You are booked';
+  const mapsUrl = directionsUrl({
+    name: booking.salon_name,
+    address: booking.salon_address,
+    lat: booking.salon_lat,
+    lng: booking.salon_lng,
+  });
 
   return (
     <SafeAreaView style={styles.container}>
@@ -163,6 +170,17 @@ export default function BookingPass() {
           <Text style={styles.when}>{formatWhen(booking.start_at)}</Text>
           {booking.salon_name ? <Text style={styles.meta}>{booking.salon_name}{booking.salon_area ? ` · ${booking.salon_area}` : ''}</Text> : null}
           {booking.salon_address ? <Text style={styles.meta}>{booking.salon_address}</Text> : null}
+          {mapsUrl ? (
+            <TouchableOpacity
+              style={styles.directionsBtn}
+              onPress={() => { void Linking.openURL(mapsUrl); }}
+              accessibilityRole="button"
+              accessibilityLabel={`Directions to ${booking.salon_name || 'salon'}`}
+            >
+              <Ionicons name="navigate-outline" size={16} color="#F7F1E8" />
+              <Text style={styles.directionsText}>Directions</Text>
+            </TouchableOpacity>
+          ) : null}
           <View style={styles.tear} />
           <Text style={styles.refLabel}>Show this at the chair</Text>
           <Text style={styles.ref}>{booking.reference}</Text>
@@ -274,6 +292,18 @@ const styles = StyleSheet.create({
   refLabel: { color: '#5E5952', fontFamily: font.medium, fontSize: 12, letterSpacing: 0.4 },
   ref: { fontSize: 32, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: 2, marginTop: 4 },
   meta: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, textAlign: 'center' },
+  directionsBtn: {
+    marginTop: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    minHeight: 40,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    backgroundColor: '#1E2C26',
+  },
+  directionsText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
   dateHint: { textAlign: 'left', marginBottom: 8 },
   amount: { fontSize: 22, fontFamily: font.bold, marginTop: 10, color: colors.copper },
   status: { marginTop: 12, backgroundColor: '#D5E6D8', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, overflow: 'hidden', fontFamily: font.semibold, color: '#1E2C26', textTransform: 'capitalize' },

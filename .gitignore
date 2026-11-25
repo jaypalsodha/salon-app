@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+!.env.*.example
 
 **/venv/
 **/.venv/
@@ -19,3 +20,4 @@ backend/data/login_lockouts.json
 .playwright-mcp/
 /money-*.png
 /settings-*.png
+/review-*.png

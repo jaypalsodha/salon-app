@@ -29,7 +29,7 @@ export default function TabLayout() {
         tabBarItemStyle: { flex: 1 },
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Discover', tabBarIcon: ({ color }) => <Ionicons name="cut-outline" size={24} color={typeof color === 'string' ? color : '#1E2C26'} /> }} />
+      <Tabs.Screen name="discover" options={{ title: 'Discover', tabBarIcon: ({ color }) => <Ionicons name="cut-outline" size={24} color={typeof color === 'string' ? color : '#1E2C26'} /> }} />
       <Tabs.Screen name="bookings" options={{ title: 'Bookings', tabBarIcon: ({ color }) => <Ionicons name="calendar" size={24} color={typeof color === 'string' ? color : '#1E2C26'} /> }} />
     </Tabs>
   );

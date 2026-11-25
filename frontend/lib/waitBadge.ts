@@ -28,6 +28,14 @@ export function asWaitBadge(value: unknown): WaitBadge {
   return 'grey';
 }
 
+/** Honest wait minutes: never claim ~0 when people are still ahead. */
+function displayWaitMin(wait: WaitInfo): number | null {
+  if (typeof wait.wait_min !== 'number') return null;
+  const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
+  if (wait.wait_min <= 0 && ahead > 0) return null;
+  return wait.wait_min;
+}
+
 /** Local short wait copy from numbers/status (API `label` stays English). */
 export function shortWaitLabel(wait?: WaitInfo | null): string {
   if (!wait) return t('wait.unknown');
@@ -36,7 +44,10 @@ export function shortWaitLabel(wait?: WaitInfo | null): string {
   if (wait.confidence === 'low' && wait.wait_min_low != null && wait.wait_min_high != null) {
     return t('wait.range', { low: wait.wait_min_low, high: wait.wait_min_high });
   }
-  if (typeof wait.wait_min === 'number') return t('wait.min', { n: wait.wait_min });
+  const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
+  const mins = displayWaitMin(wait);
+  if (mins == null && ahead > 0) return t('wait.aheadOnly', { ahead });
+  if (mins != null) return t('wait.min', { n: mins });
   return t('wait.unknown');
 }
 
@@ -44,11 +55,13 @@ export function floatWaitLabel(wait?: WaitInfo | null, fallbackOpen?: string): s
   if (!wait) return fallbackOpen || t('discover.explore');
   if (wait.live_status === 'closed') return t('wait.closed');
   if (wait.live_status === 'busy') return t('wait.busy');
-  if (typeof wait.wait_min === 'number') {
-    const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : null;
-    if (ahead != null && ahead > 0) return t('wait.minAhead', { n: wait.wait_min, ahead });
-    return t('wait.min', { n: wait.wait_min });
+  const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : null;
+  const mins = displayWaitMin(wait);
+  if (ahead != null && ahead > 0) {
+    if (mins == null) return t('wait.aheadOnly', { ahead });
+    return t('wait.minAhead', { n: mins, ahead });
   }
+  if (mins != null) return t('wait.min', { n: mins });
   return shortWaitLabel(wait);
 }
 

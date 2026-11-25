@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, ActivityIndicator, RefreshControl, Linking, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useRef, useState } from 'react';
@@ -7,6 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { api, bearer } from '../../lib/api';
 import { font } from '../../lib/theme';
 import { useLocale } from '../../lib/i18n';
+import { directionsUrl } from '../../lib/maps';
 import { shortWaitLabel, type WaitInfo } from '../../lib/waitBadge';
 import { Banner } from '../../components/Banner';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
@@ -18,6 +19,10 @@ type QueueTrackEntry = {
   status: string;
   salon_id?: string;
   salon_name?: string;
+  salon_address?: string;
+  salon_area?: string;
+  salon_lat?: number | null;
+  salon_lng?: number | null;
   service_name?: string;
   price_inr?: number;
   duration_min?: number;
@@ -133,13 +138,35 @@ export default function QueueTracking() {
     return shortWaitLabel(entry.wait);
   };
 
+  const salonName = entry?.salon_name?.trim() || '';
+  const addressLine = [entry?.salon_address, entry?.salon_area].filter(Boolean).join(' · ');
+  const mapUrl = entry
+    ? directionsUrl({
+      name: entry.salon_name,
+      address: entry.salon_address,
+      lat: entry.salon_lat,
+      lng: entry.salon_lng,
+    })
+    : '';
+
+  const openDirections = async () => {
+    if (!mapUrl) return;
+    try {
+      await Linking.openURL(mapUrl);
+    } catch {
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.open(mapUrl, '_blank', 'noopener,noreferrer');
+      }
+    }
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <ScreenHeader
         kicker={t('track.kicker')}
-        title={entry?.salon_name || t('track.yourPlace')}
+        title={salonName || t('track.yourPlace')}
         subtitle={entry?.service_name || undefined}
-        fallback="/"
+        fallback="/discover"
         right={<LanguageSwitcher />}
       />
       <ScrollView
@@ -159,6 +186,30 @@ export default function QueueTracking() {
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 24 }} /> : null}
         {!loading && entry ? (
           <View style={styles.card} accessibilityRole="summary">
+            {salonName ? (
+              <View style={styles.salonBlock}>
+                <Text style={styles.salonLabel}>{t('track.salonPlace')}</Text>
+                <Text style={styles.salonName} accessibilityRole="header">{salonName}</Text>
+                {addressLine ? (
+                  <View style={styles.addressRow}>
+                    <Ionicons name="location-outline" size={16} color="#5E5952" />
+                    <Text style={styles.addressText}>{addressLine}</Text>
+                  </View>
+                ) : null}
+                {mapUrl ? (
+                  <TouchableOpacity
+                    style={styles.directionsBtn}
+                    onPress={openDirections}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('track.getDirections', { name: salonName })}
+                  >
+                    <Ionicons name="navigate-outline" size={18} color="#F7F1E8" />
+                    <Text style={styles.directionsText}>{t('track.directions')}</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : null}
+
             <View style={styles.statusPill}>
               <Text style={styles.statusText} accessibilityRole="text">{statusTitle(entry.status)}</Text>
             </View>
@@ -173,7 +224,7 @@ export default function QueueTracking() {
             {entry.wait?.stale ? (
               <Text style={styles.warn}>{t('track.stale')}</Text>
             ) : null}
-            {entry.head_out_soon && entry.status === 'waiting' ? (
+            {entry.head_out_soon && entry.status === 'waiting' && (entry.position == null || entry.position === 1) ? (
               <Text style={styles.headOut}>{t('track.headOut')}</Text>
             ) : null}
 
@@ -190,7 +241,7 @@ export default function QueueTracking() {
             ) : null}
 
             {entry.status === 'done' || entry.status === 'cancelled' ? (
-              <TouchableOpacity style={styles.primary} onPress={() => router.replace('/')} accessibilityRole="button" accessibilityLabel={t('track.findAnother')}>
+              <TouchableOpacity style={styles.primary} onPress={() => router.replace('/discover')} accessibilityRole="button" accessibilityLabel={t('track.findAnother')}>
                 <Text style={styles.primaryText}>{t('track.findAnother')}</Text>
               </TouchableOpacity>
             ) : null}
@@ -216,6 +267,56 @@ const styles = StyleSheet.create({
     borderColor: '#E8E0D3',
     padding: 20,
     marginTop: 8,
+  },
+  salonBlock: {
+    marginBottom: 16,
+    paddingBottom: 16,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E8E0D3',
+  },
+  salonLabel: {
+    color: '#9A5724',
+    fontFamily: font.bold,
+    fontSize: 11,
+    letterSpacing: 1.2,
+    textTransform: 'uppercase',
+  },
+  salonName: {
+    marginTop: 4,
+    color: '#1E2C26',
+    fontFamily: font.extrabold,
+    fontSize: 22,
+    letterSpacing: -0.4,
+    lineHeight: 28,
+  },
+  addressRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 6,
+    marginTop: 8,
+  },
+  addressText: {
+    flex: 1,
+    color: '#5E5952',
+    fontFamily: font.medium,
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  directionsBtn: {
+    marginTop: 14,
+    minHeight: 48,
+    borderRadius: 16,
+    backgroundColor: '#1E2C26',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+  },
+  directionsText: {
+    color: '#F7F1E8',
+    fontFamily: font.semibold,
+    fontSize: 15,
   },
   statusPill: {
     alignSelf: 'flex-start',

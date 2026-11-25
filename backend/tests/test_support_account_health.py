@@ -114,6 +114,9 @@ class FakeDB:
         self.users = FakeCollection()
         self.user_sessions = FakeCollection()
         self.bookings = FakeCollection()
+        self.queue_entries = FakeCollection()
+        self.salons = FakeCollection()
+        self.admin_audit = FakeCollection()
 
 
 class SupportAccountHealthTests(unittest.TestCase):
@@ -155,6 +158,7 @@ class SupportAccountHealthTests(unittest.TestCase):
         fake_db = FakeDB()
         user_id = ObjectId()
         now = utcnow()
+        salon_id = ObjectId()
         fake_db.users.documents.append({
             "_id": user_id,
             "name": "Aarav",
@@ -170,14 +174,37 @@ class SupportAccountHealthTests(unittest.TestCase):
             "expires_at": now + timedelta(days=7),
         })
         booking_id = ObjectId()
+        queue_booking_id = ObjectId()
         fake_db.bookings.documents.append({
             "_id": booking_id,
             "user_id": user_id,
-            "salon_id": str(ObjectId()),
+            "salon_id": str(salon_id),
             "status": "confirmed",
             "payment_status": "not_required",
             "start_at": now + timedelta(days=2),
             "slot_starts": [now + timedelta(days=2)],
+        })
+        fake_db.bookings.documents.append({
+            "_id": queue_booking_id,
+            "user_id": user_id,
+            "salon_id": str(salon_id),
+            "status": "confirmed",
+            "payment_status": "due",
+            "start_at": now - timedelta(minutes=5),
+            "slot_starts": [now - timedelta(minutes=5)],
+        })
+        fake_db.queue_entries.documents.append({
+            "_id": ObjectId(),
+            "user_id": str(user_id),
+            "salon_id": str(salon_id),
+            "booking_id": str(queue_booking_id),
+            "status": "waiting",
+            "customer_name": "Aarav",
+        })
+        fake_db.salons.documents.append({
+            "_id": salon_id,
+            "name": "Test Salon",
+            "chairs": 2,
         })
 
         async def run():
@@ -187,17 +214,23 @@ class SupportAccountHealthTests(unittest.TestCase):
             ), mock.patch(
                 "app.routers.bookings.held_starts",
                 return_value=[],
+            ), mock.patch(
+                "app.queue_service.refresh_wait_cache",
+                new=mock.AsyncMock(return_value={"wait_min": 0}),
             ):
                 return await auth.delete_customer_account({"_id": user_id})
 
         result = asyncio.run(run())
         self.assertTrue(result["ok"])
         self.assertEqual(result["cancelled_upcoming"], 1)
+        self.assertEqual(result["cancelled_queue"], 1)
         user = fake_db.users.documents[0]
         self.assertIsNotNone(user["deleted_at"])
         self.assertEqual(user["name"], "Deleted user")
         self.assertIsNone(user["phone"])
         self.assertEqual(fake_db.bookings.documents[0]["status"], "cancelled")
+        self.assertEqual(fake_db.bookings.documents[1]["status"], "cancelled")
+        self.assertEqual(fake_db.queue_entries.documents[0]["status"], "cancelled")
         self.assertLess(fake_db.user_sessions.documents[0]["expires_at"], now)
 
     def test_resolve_support_request(self):

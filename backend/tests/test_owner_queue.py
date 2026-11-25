@@ -8,9 +8,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from bson import ObjectId
+from fastapi import HTTPException
 
 from app.routers import queue as queue_router
-from app.models import LiveStatusUpdate, QueueWalkInCreate
+from app.models import LiveStatusUpdate, QueueCollectBody, QueueStartBody, QueueWalkInCreate
 from tests.test_owner_dashboard_actions import FakeCollection
 
 
@@ -22,7 +23,7 @@ def salon_doc():
         "_id": ObjectId(),
         "name": "UI Test Salon",
         "is_active": True,
-        "chairs": 1,
+        "chairs": 3,
         "open_time": "09:00",
         "close_time": "20:00",
         "live_status": "open",
@@ -67,8 +68,34 @@ class OwnerQueueApiTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(created["status"], "waiting")
             self.assertEqual(created["service_name"], "Haircut")
 
-            started = await queue_router.queue_start(created["id"], owner=self.owner)
+            started = await queue_router.queue_start(
+                created["id"],
+                data=QueueStartBody(chair_no=2),
+                owner=self.owner,
+            )
             self.assertEqual(started["status"], "in_service")
+            self.assertEqual(started["chair_no"], 2)
+            self.assertIsNone(started.get("staff_id"))
+
+            # Same chair busy
+            other = await queue_router.queue_walk_in(
+                QueueWalkInCreate(service_id="haircut"),
+                owner=self.owner,
+                idempotency_key="k-chair-busy",
+            )
+            with self.assertRaises(HTTPException) as busy_chair:
+                await queue_router.queue_start(
+                    other["id"],
+                    data=QueueStartBody(chair_no=2),
+                    owner=self.owner,
+                )
+            self.assertEqual(busy_chair.exception.status_code, 400)
+            started_other = await queue_router.queue_start(
+                other["id"],
+                data=QueueStartBody(chair_no=1),
+                owner=self.owner,
+            )
+            self.assertEqual(started_other["chair_no"], 1)
 
             # Advance clock for duration sample
             later = NOW + timedelta(minutes=25)
@@ -84,6 +111,24 @@ class OwnerQueueApiTests(unittest.IsolatedAsyncioTestCase):
             paid = await queue_router.queue_collect(created["id"], owner=self.owner)
             self.assertEqual(paid["payment_status"], "collected")
 
+            # Fresh walk-in → collect with edited amount (extra services)
+            created2 = await queue_router.queue_walk_in(
+                QueueWalkInCreate(service_id="haircut"),
+                owner=self.owner,
+                idempotency_key="k2-amount",
+            )
+            await queue_router.queue_start(created2["id"], owner=self.owner)
+            with patch("app.queue_service.utcnow", return_value=later), \
+                 patch("app.routers.queue.utcnow", return_value=later):
+                await queue_router.queue_done(created2["id"], owner=self.owner)
+            paid2 = await queue_router.queue_collect(
+                created2["id"],
+                data=QueueCollectBody(amount_inr=850),
+                owner=self.owner,
+            )
+            self.assertEqual(paid2["payment_status"], "collected")
+            self.assertEqual(paid2["price_inr"], 850)
+
     async def test_busy_status(self):
         with patch.object(queue_router, "db", self.db), \
              patch("app.queue_service.db", self.db), \
@@ -94,6 +139,48 @@ class OwnerQueueApiTests(unittest.IsolatedAsyncioTestCase):
             result = await queue_router.set_live_status(LiveStatusUpdate(live_status="busy"), owner=self.owner)
             self.assertEqual(result["live_status"], "busy")
             self.assertFalse(result["wait"]["accept_joins"])
+
+    async def test_start_assigns_staff_and_undo_no_show(self):
+        self.salon["staff"] = [
+            {"id": "alex", "name": "Alex", "leaves": []},
+            {"id": "riya", "name": "Riya", "leaves": []},
+        ]
+        with patch.object(queue_router, "db", self.db), \
+             patch("app.queue_service.db", self.db), \
+             patch("app.notifications.db", self.db), \
+             patch("app.queue_service.utcnow", return_value=NOW), \
+             patch("app.routers.queue.utcnow", return_value=NOW), \
+             patch("app.notifications.utcnow", return_value=NOW), \
+             patch("app.routers.queue.generate_reference", return_value="QSTAFF1"):
+            created = await queue_router.queue_walk_in(
+                QueueWalkInCreate(service_id="haircut", customer_phone="9876543210"),
+                owner=self.owner,
+                idempotency_key="staff-start",
+            )
+            with self.assertRaises(HTTPException) as missing_staff:
+                await queue_router.queue_start(
+                    created["id"],
+                    data=QueueStartBody(chair_no=1),
+                    owner=self.owner,
+                )
+            self.assertEqual(missing_staff.exception.status_code, 400)
+
+            started = await queue_router.queue_start(
+                created["id"],
+                data=QueueStartBody(chair_no=1, staff_id="alex"),
+                owner=self.owner,
+            )
+            self.assertEqual(started["staff_id"], "alex")
+            self.assertEqual(started["staff_name"], "Alex")
+
+            marked = await queue_router.queue_no_show(created["id"], owner=self.owner)
+            self.assertEqual(marked["status"], "no_show")
+            restored = await queue_router.queue_undo_no_show(created["id"], owner=self.owner)
+            self.assertEqual(restored["status"], "in_service")
+
+            payload = await queue_router.owner_queue(owner=self.owner)
+            self.assertEqual(len(payload["salon"]["staff"]), 2)
+            self.assertTrue(any(row["id"] == created["id"] for row in payload["entries"]))
 
 
 if __name__ == "__main__":

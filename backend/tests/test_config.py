@@ -22,6 +22,11 @@ class ProductionSettingsTests(unittest.TestCase):
             "ALLOW_EMERGENT_GOOGLE_AUTH": False,
             "ALLOW_SALON_SELF_SIGNUP": False,
             "SALON_AUTO_APPROVE": False,
+            # OTP deferred until MSG91 is configured.
+            "OTP_AUTH_ENABLED": False,
+            "OTP_DEV_FIXED_CODE": "",
+            "SMS_PROVIDER": "stub",
+            "EMAIL_PROVIDER": "stub",
         }
         values.update(overrides)
         return Settings(**values)
@@ -62,6 +67,30 @@ class ProductionSettingsTests(unittest.TestCase):
                 RAZORPAY_KEY_ID="test-key",
                 RAZORPAY_KEY_SECRET="test-secret",
             )
+
+    def test_production_otp_requires_msg91_and_forbids_dev_code(self):
+        with self.assertRaises(ValidationError):
+            self.production_settings(OTP_AUTH_ENABLED=True, SMS_PROVIDER="stub", OTP_DEV_FIXED_CODE="")
+        with self.assertRaises(ValidationError):
+            self.production_settings(
+                OTP_AUTH_ENABLED=True,
+                SMS_PROVIDER="msg91",
+                MSG91_AUTH_KEY="key",
+                MSG91_OTP_TEMPLATE_ID="tmpl",
+                OTP_DEV_FIXED_CODE="123456",
+            )
+        settings = self.production_settings(
+            OTP_AUTH_ENABLED=True,
+            SMS_PROVIDER="msg91",
+            MSG91_AUTH_KEY="key",
+            MSG91_OTP_TEMPLATE_ID="tmpl",
+            OTP_DEV_FIXED_CODE="",
+        )
+        self.assertEqual(settings.SMS_PROVIDER, "msg91")
+
+    def test_production_allows_otp_off_with_stub_sms(self):
+        settings = self.production_settings(OTP_AUTH_ENABLED=False, SMS_PROVIDER="stub", OTP_DEV_FIXED_CODE="")
+        self.assertFalse(settings.OTP_AUTH_ENABLED)
 
     def test_development_admin_requires_local_database_and_long_password(self):
         Settings(

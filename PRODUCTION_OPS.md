@@ -1,26 +1,56 @@
 # Production ops checklist
 
 Operator runbook for hosting Spalon without turning on public customer booking
-until verified sign-in (OTP) is ready. OTP work stays deferred until product
-explicitly starts it.
+until verified sign-in (OTP / MSG91) is ready. **SMS go-live is deferred until
+you explicitly ask for it.** Until then keep `OTP_AUTH_ENABLED=false` in
+production and run owner-only / invite-only flows.
+
+Related docs: `docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`,
+`backend/.env.production.example`.
+
+## Hosting sketch (pick one)
+
+Any host that can run uvicorn + MongoDB works. Typical shapes:
+
+| Piece | Options |
+| --- | --- |
+| API | Fly.io, Railway, Render, a VPS with Docker/systemd + Caddy/nginx |
+| MongoDB | Atlas (preferred), or managed Mongo on the same cloud |
+| App web | Expo web static export or Expo hosting; CORS must list the exact HTTPS origin |
+| Secrets | Host env / secret manager — never commit `.env` |
+
+Minimum:
+
+1. HTTPS only for `PUBLIC_BASE_URL` and CORS origins.
+2. Process manager with restart on crash; logs retained ≥ 14 days.
+3. Uptime probes on `/health` and `/ready` (below).
+4. Mongo backups + one restore drill recorded.
+
+Record here when chosen: **host=** _TBD_ · **Mongo=** _TBD_ · **on-call=** _TBD_.
 
 ## Before first deploy
 
-1. Set `ENVIRONMENT=production` and a remote MongoDB `MONGO_URL` / `DB_NAME`.
-2. Set a unique strong `JWT_SECRET` (never reuse the example value).
-3. Set `CORS_ORIGINS` to the exact app/web origins that will call the API.
-4. Keep unsafe local flags off:
+1. Start from `backend/.env.production.example` (not the local `.env.example`).
+2. Set `ENVIRONMENT=production` and a remote MongoDB `MONGO_URL` / `DB_NAME`.
+3. Set a unique strong `JWT_SECRET` (never reuse the example value).
+4. Set `CORS_ORIGINS` to the exact app/web origins that will call the API.
+5. Keep unsafe local flags off:
    - `USE_MEMORY_DB=0` / unset
    - `SHOW_DEMO_SALONS=false`
    - `ALLOW_UNVERIFIED_GUEST_AUTH=false`
    - `ALLOW_EMERGENT_GOOGLE_AUTH=false`
    - `ALLOW_SALON_SELF_SIGNUP=false` unless invite-only onboarding is intentional
+   - `OTP_AUTH_ENABLED=false` until MSG91 is live
+   - `OTP_DEV_FIXED_CODE=` empty
+   - `SMS_PROVIDER=stub` while OTP is off
    - no `DEV_ADMIN_*` credentials in production env
-5. Set a monitored `SUPPORT_EMAIL` inbox and confirm someone answers it.
-6. Keep `ENABLE_RAZORPAY_PAYMENTS=false` until Razorpay keys, webhook secret,
+6. Set a monitored `SUPPORT_EMAIL` inbox and confirm someone answers it.
+7. Keep `ENABLE_RAZORPAY_PAYMENTS=false` until Razorpay keys, webhook secret,
    delivery, reconciliation, and refunds are tested end to end. Pay-at-salon
    remains the default promise.
-7. Serve the API only over HTTPS behind a reverse proxy or managed platform.
+8. Serve the API only over HTTPS behind a reverse proxy or managed platform.
+9. Validate config loads: with production env set,
+   `cd backend && python -c "from app.config import settings; print(settings.ENVIRONMENT)"`.
 
 ## First admin
 
@@ -72,16 +102,25 @@ curl -fsS https://api.example.com/ready
 
 ## Owner desk smoke (no OTP)
 
-After deploy, with a real salon owner account:
+Automated:
+
+```bash
+EXPECT_PRODUCTION=1 \
+OWNER_EMAIL='...' OWNER_PASSWORD='...' \
+BASE_URL='https://api.example.com' \
+python3 scripts/smoke_api.py
+```
+
+Manual (also in `docs/E2E_SMOKE.md`):
 
 1. Sign in → land on `/owner/desk` (Today).
-2. Open Salon settings; save hours/prices; confirm success feedback.
+2. Open Salon settings; save hours/prices/Queue; confirm success feedback.
 3. Add a walk-in; mark Done; tap Got money.
 4. Open Money tab; confirm Taken / Still due and past-day navigation.
 5. Confirm the listing review state matches admin approval.
 
 Public customer booking remains blocked in production until verified sign-in
-is integrated. Do not enable unverified guest auth as a shortcut.
+(MSG91) is integrated. Do not enable unverified guest auth as a shortcut.
 
 ## Incident basics
 
@@ -91,10 +130,33 @@ is integrated. Do not enable unverified guest auth as a shortcut.
 4. Contact the on-call owner listed in your hosting notes.
 5. After recovery, re-run the owner desk smoke above.
 
-## Still deferred (not part of this checklist)
+## SMS OTP (MSG91) when enabling public booking
 
-- Verified customer OTP / phone sign-in
+Customer phone OTP is stubbed locally (`SMS_PROVIDER=stub`). Before turning on
+public verified join/book in production:
+
+1. Create an MSG91 account and an **OTP template** that includes `##OTP##`.
+2. Set production env:
+   - `OTP_AUTH_ENABLED=true`
+   - `OTP_DEV_FIXED_CODE=` (empty)
+   - `SMS_PROVIDER=msg91`
+   - `MSG91_AUTH_KEY=...`
+   - `MSG91_OTP_TEMPLATE_ID=...`
+   - `SMS_COUNTRY_CODE=91` (India)
+3. Keep `ALLOW_UNVERIFIED_GUEST_AUTH=false`.
+4. Smoke: request OTP to a real handset → verify code → join queue / book.
+5. Owner forgot-password still uses `EMAIL_PROVIDER=stub` (notification_log only)
+   until an ESP/SMTP sender is implemented; do not rely on it for production
+   owner recovery without a monitored process.
+
+Production config rejects stub SMS when OTP is enabled, and rejects a fixed
+dev OTP code.
+
+## Still deferred (wait for explicit ask)
+
+- Live MSG91 credentials + real-handset OTP verification batch (**SMS last**)
+- Owner password-reset email ESP/SMTP
+- Leave-now / your-turn push or WhatsApp
 - Razorpay live payments and refunds
-- Automated booking SMS/email/push
-- App store builds and real-salon verification batch
-- Admin audit trail and directory export
+- Actual EAS store submission (prep docs are ready in `docs/STORE_EAS.md`)
+- Filling the hosting host/Mongo/on-call blanks above for the chosen provider

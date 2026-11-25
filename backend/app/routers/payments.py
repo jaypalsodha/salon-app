@@ -29,6 +29,8 @@ async def public_config():
         "support_email": str(settings.SUPPORT_EMAIL),
         "guest_booking_enabled": settings.ALLOW_UNVERIFIED_GUEST_AUTH,
         "otp_auth_enabled": bool(settings.OTP_AUTH_ENABLED),
+        "sms_provider": (settings.SMS_PROVIDER or "stub").strip().lower(),
+        "google_auth_enabled": bool(settings.ALLOW_EMERGENT_GOOGLE_AUTH),
         "salon_signup_enabled": (
             settings.ALLOW_SALON_SELF_SIGNUP or settings.SALON_INVITES_ENABLED
         ),

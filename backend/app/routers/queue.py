@@ -8,7 +8,7 @@ from datetime import timedelta
 from fastapi import APIRouter, Depends, Header, HTTPException
 
 from app.database import db, parse_object_id
-from app.models import LiveStatusUpdate, QueueJoinCreate, QueueWalkInCreate
+from app.models import LiveStatusUpdate, QueueCollectBody, QueueJoinCreate, QueueStartBody, QueueWalkInCreate
 from app.queue_service import (
     build_owner_queue_payload,
     cancel_queue_entry,
@@ -24,7 +24,8 @@ from app.queue_service import (
 from app.notifications import log_event
 from app.routers.auth import get_current_owner, get_current_user
 from app.routers.bookings import DUPLICATE_KEY_ERRORS, generate_reference
-from app.timeutil import utcnow
+from app.staffing import staff_on_leave
+from app.timeutil import to_ist, utcnow
 
 router = APIRouter()
 
@@ -179,6 +180,7 @@ async def _owner_entry(entry_id: str, owner: dict) -> dict:
 @router.post("/owner/queue/{entry_id}/start")
 async def queue_start(
     entry_id: str,
+    data: QueueStartBody | None = None,
     owner=Depends(get_current_owner),
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
 ):
@@ -187,10 +189,56 @@ async def queue_start(
         return public_queue_entry(entry)
     if entry.get("status") != "waiting":
         raise HTTPException(400, "Only waiting customers can be started")
+
+    chairs = max(1, int(salon.get("chairs") or 1))
+    active = await db.queue_entries.find({
+        "salon_id": str(salon["_id"]),
+        "status": "in_service",
+    }).to_list(50)
+    used = {
+        int(doc["chair_no"])
+        for doc in active
+        if doc.get("chair_no") is not None
+    }
+    body = data or QueueStartBody()
     now = utcnow()
+    chair = body.chair_no
+    if chair is None:
+        free = [n for n in range(1, chairs + 1) if n not in used]
+        if not free:
+            raise HTTPException(400, "All chairs are busy")
+        chair = free[0]
+    else:
+        if chair < 1 or chair > chairs:
+            raise HTTPException(400, f"Pick a chair between 1 and {chairs}")
+        if chair in used:
+            raise HTTPException(400, f"Chair {chair} is already serving someone")
+
+    staff_id = (body.staff_id or "").strip() or None
+    staff_name = None
+    team = [person for person in (salon.get("staff") or []) if person.get("id") and person.get("name")]
+    if staff_id:
+        match = next((person for person in team if person.get("id") == staff_id), None)
+        if not match:
+            raise HTTPException(400, "That stylist is not on your team")
+        if staff_on_leave(match, to_ist(now).date()):
+            raise HTTPException(400, f"{match['name']} is on leave today")
+        staff_name = match["name"]
+    elif team:
+        # Shared login floors with a team should pick who is serving.
+        raise HTTPException(400, "Pick who is serving")
+
+    patch = {
+        "status": "in_service",
+        "started_at": now,
+        "updated_at": now,
+        "chair_no": int(chair),
+        "staff_id": staff_id,
+        "staff_name": staff_name,
+    }
     result = await db.queue_entries.update_one(
         {"_id": entry["_id"], "status": "waiting"},
-        {"$set": {"status": "in_service", "started_at": now, "updated_at": now}},
+        {"$set": patch},
     )
     if result.matched_count == 0:
         fresh = await db.queue_entries.find_one({"_id": entry["_id"]})
@@ -198,9 +246,13 @@ async def queue_start(
             return public_queue_entry(fresh)
         raise HTTPException(400, "Could not start this customer")
     if entry.get("booking_id"):
+        booking_patch = {"start_at": now, "updated_at": now}
+        if staff_id:
+            booking_patch["staff_id"] = staff_id
+            booking_patch["staff_name"] = staff_name
         await db.bookings.update_one(
             {"_id": parse_object_id(entry["booking_id"])},
-            {"$set": {"start_at": now, "updated_at": now}},
+            {"$set": booking_patch},
         )
     await refresh_wait_cache(salon)
     fresh = await db.queue_entries.find_one({"_id": entry["_id"]})
@@ -302,9 +354,19 @@ async def queue_undo_no_show(entry_id: str, owner=Depends(get_current_owner)):
         raise HTTPException(400, "Not a no-show")
     restore = entry.get("previous_status") or "waiting"
     now = utcnow()
-    fields = {"status": restore, "finished_at": None, "updated_at": now}
+    fields = {
+        "status": restore,
+        "finished_at": None,
+        "updated_at": now,
+        "auto_no_show": False,
+        "auto_no_show_reason": None,
+    }
     if restore == "waiting":
+        # Bump join time so overnight auto no-show does not immediately re-fire.
         fields["started_at"] = None
+        fields["joined_at"] = now
+        fields["turn_ready_at"] = None
+        fields["estimated_start_at"] = None
     await db.queue_entries.update_one({"_id": entry["_id"]}, {"$set": fields})
     if entry.get("booking_id"):
         await db.bookings.update_one(
@@ -317,19 +379,33 @@ async def queue_undo_no_show(entry_id: str, owner=Depends(get_current_owner)):
 
 
 @router.post("/owner/queue/{entry_id}/collect")
-async def queue_collect(entry_id: str, owner=Depends(get_current_owner)):
+async def queue_collect(
+    entry_id: str,
+    data: QueueCollectBody | None = None,
+    owner=Depends(get_current_owner),
+):
     entry, salon = await _owner_entry(entry_id, owner)
     if entry.get("status") != "done":
         raise HTTPException(400, "Finish the visit before Got money")
     now = utcnow()
-    await db.queue_entries.update_one(
-        {"_id": entry["_id"]},
-        {"$set": {"payment_status": "collected", "updated_at": now}},
-    )
+    body = data or QueueCollectBody()
+    amount = body.amount_inr
+    if amount is None:
+        amount = int(entry.get("price_snapshot") or 0)
+    patch = {
+        "payment_status": "collected",
+        "price_snapshot": int(amount),
+        "updated_at": now,
+    }
+    await db.queue_entries.update_one({"_id": entry["_id"]}, {"$set": patch})
     if entry.get("booking_id"):
         await db.bookings.update_one(
             {"_id": parse_object_id(entry["booking_id"])},
-            {"$set": {"payment_status": "collected", "updated_at": now}},
+            {"$set": {
+                "payment_status": "collected",
+                "price_snapshot": int(amount),
+                "updated_at": now,
+            }},
         )
     fresh = await db.queue_entries.find_one({"_id": entry["_id"]})
     return public_queue_entry(fresh or entry)

@@ -90,6 +90,7 @@ export default function RootLayout() {
           contentStyle: { backgroundColor: '#F7F1E8' },
         }}
       >
+        <Stack.Screen name="index" options={{ headerShown: false, title: 'Spalon' }} />
         <Stack.Screen name="(tabs)" options={{ headerShown: false, title: 'Discover' }} />
         <Stack.Screen name="salon/[id]" options={{ headerShown: false, title: 'Salon', headerTitle: 'Salon' }} />
         <Stack.Screen name="queue/[id]" options={{ headerShown: false, title: 'Live queue', headerTitle: 'Live queue' }} />
@@ -97,6 +98,7 @@ export default function RootLayout() {
         <Stack.Screen name="support" options={{ headerShown: false, title: 'Support', headerTitle: 'Support', headerBackTitle: 'Back', headerBackButtonDisplayMode: 'minimal' }} />
         <Stack.Screen name="legal/[slug]" options={{ headerShown: false, title: 'Legal', headerTitle: 'Legal', headerBackTitle: 'Back', headerBackButtonDisplayMode: 'minimal' }} />
         <Stack.Screen name="owner/login" options={{ headerShown: false, title: 'Salon sign in' }} />
+        <Stack.Screen name="owner/forgot-password" options={{ headerShown: false, title: 'Forgot password', headerTitle: 'Forgot password', headerBackTitle: 'Back', headerBackButtonDisplayMode: 'minimal' }} />
         <Stack.Screen name="owner/signup" options={{ headerShown: false, title: 'List your salon', headerTitle: 'List your salon', headerBackTitle: 'Back', headerBackButtonDisplayMode: 'minimal' }} />
         <Stack.Screen name="owner/dashboard" options={{ headerShown: false, title: 'Salon desk' }} />
         <Stack.Screen name="owner/desk" options={{ headerShown: false, title: 'Salon desk' }} />

@@ -50,7 +50,7 @@ export default function OwnerLogin() {
           padded={false}
           kicker="SPALON · FOR SALONS"
           title="Welcome back"
-          fallback="/"
+          fallback="/?choose=1"
           markSize={34}
         />
         <Text style={styles.lede}>Owners open the desk. Admins land on operations after sign-in.</Text>
@@ -74,6 +74,14 @@ export default function OwnerLogin() {
             <Ionicons name={showPassword ? 'eye-off-outline' : 'eye-outline'} size={20} color="#5E5952" />
           </TouchableOpacity>
         </View>
+        <TouchableOpacity
+          style={styles.forgot}
+          onPress={() => router.push('/owner/forgot-password')}
+          accessibilityRole="button"
+          accessibilityLabel="Forgot password"
+        >
+          <Text style={styles.forgotText}>Forgot password?</Text>
+        </TouchableOpacity>
         <TouchableOpacity
           style={[styles.btn, busy && styles.disabled]}
           disabled={busy}
@@ -103,7 +111,9 @@ const styles = StyleSheet.create({
   passwordRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, minHeight: 54 },
   passwordInput: { flex: 1, paddingHorizontal: 16, minHeight: 52, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
-  btn: { backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 18 },
+  forgot: { alignSelf: 'flex-end', minHeight: 36, justifyContent: 'center', marginTop: 8 },
+  forgotText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  btn: { backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
   footer: { textAlign: 'center', color: '#5E5952', fontFamily: font.regular, marginTop: 8 },
   footerLink: { color: '#1E2C26', fontFamily: font.semibold },

@@ -6,6 +6,7 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, bearer } from '../../lib/api';
 import { clearSecret, saveSecret } from '../../lib/session';
+import { requestOtp, verifyOtp } from '../../lib/otpAuth';
 import { font } from '../../lib/theme';
 import { formatSlot, formatWhen } from '../../lib/time';
 import { Banner } from '../../components/Banner';
@@ -21,6 +22,10 @@ export default function Bookings() {
   const [refreshing, setRefreshing] = useState(false);
   const [signedIn, setSignedIn] = useState(false);
   const [guestBookingEnabled, setGuestBookingEnabled] = useState(false);
+  const [otpAuthEnabled, setOtpAuthEnabled] = useState(false);
+  const [otpCode, setOtpCode] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [devCodeHint, setDevCodeHint] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [busy, setBusy] = useState(false);
@@ -38,9 +43,10 @@ export default function Bookings() {
   const load = useCallback(async () => {
     const [{ token, headers }, config] = await Promise.all([
       bearer('user_token'),
-      api<{ guest_booking_enabled: boolean }>('/api/config'),
+      api<{ guest_booking_enabled: boolean; otp_auth_enabled?: boolean }>('/api/config'),
     ]);
     setGuestBookingEnabled(Boolean(config.ok && config.data?.guest_booking_enabled));
+    setOtpAuthEnabled(Boolean(config.ok && config.data?.otp_auth_enabled));
     setSignedIn(Boolean(token));
     if (!token) {
       setBookings([]);
@@ -70,7 +76,7 @@ export default function Bookings() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const findBookings = async () => {
+  const sendBookingsOtp = async () => {
     Keyboard.dismiss();
     setError('');
     if (name.trim().length < 2) {
@@ -82,27 +88,79 @@ export default function Bookings() {
       return;
     }
     setBusy(true);
-    const guest = await api<{ token: string }>('/api/auth/guest', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: name.trim(), phone }),
-    });
-    if (!guest.ok || !guest.data?.token) {
-      setError(guest.error);
+    try {
+      const res = await requestOtp(phone, name.trim());
+      if (!res.ok) {
+        setError(res.error || 'Could not send code');
+        return;
+      }
+      setOtpSent(true);
+      setDevCodeHint(res.data?.dev_code ? String(res.data.dev_code) : '');
+      if (res.data?.dev_code) setOtpCode(res.data.dev_code);
+    } finally {
       setBusy(false);
+    }
+  };
+
+  const findBookings = async () => {
+    Keyboard.dismiss();
+    setError('');
+    if (name.trim().length < 2) {
+      setError('Enter your name');
       return;
     }
-    await saveSecret('user_token', guest.data.token);
-    await AsyncStorage.multiSet([['guest_name', name.trim()], ['guest_phone', phone]]);
-    setBusy(false);
-    await load();
+    if (!/^[6-9]\d{9}$/.test(phone)) {
+      setError('Phone must be 10 digits starting with 6-9');
+      return;
+    }
+    if (otpAuthEnabled && !otpSent) {
+      await sendBookingsOtp();
+      return;
+    }
+    setBusy(true);
+    try {
+      if (otpAuthEnabled) {
+        if (!/^\d{4,8}$/.test(otpCode.trim())) {
+          setError('Enter the SMS code');
+          return;
+        }
+        const verified = await verifyOtp(phone, otpCode.trim(), name.trim());
+        if (!verified.ok || !verified.data?.token) {
+          setError(verified.error || 'Could not verify code');
+          return;
+        }
+        setOtpSent(false);
+        setOtpCode('');
+        setDevCodeHint('');
+        await load();
+        return;
+      }
+      const guest = await api<{ token: string }>('/api/auth/guest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name.trim(), phone }),
+      });
+      if (!guest.ok || !guest.data?.token) {
+        setError(guest.error);
+        return;
+      }
+      await saveSecret('user_token', guest.data.token);
+      await AsyncStorage.multiSet([['guest_name', name.trim()], ['guest_phone', phone]]);
+      await load();
+    } finally {
+      setBusy(false);
+    }
   };
 
   const useAnotherNumber = async () => {
     await clearSecret('user_token');
     setBookings([]);
+    setQueueEntries([]);
     setSignedIn(false);
     setConfirmDelete(false);
+    setOtpSent(false);
+    setOtpCode('');
+    setDevCodeHint('');
     setError('');
   };
 
@@ -123,7 +181,13 @@ export default function Bookings() {
     setError('');
   };
 
+  // Live queue visits already have a green In-queue card — hide their linked booking from appointment lists.
+  const activeQueueBookingIds = new Set(
+    queueEntries.map((entry) => entry.booking_id).filter((id): id is string => Boolean(id)),
+  );
   const shown = bookings.filter((booking) => {
+    if (activeQueueBookingIds.has(booking.id)) return false;
+    if (booking.fulfillment === 'queue' && booking.status === 'confirmed') return false;
     const upcoming = new Date(booking.start_at).getTime() > Date.now() && (booking.status === 'confirmed' || booking.status === 'pending_payment');
     return tab === 'upcoming' ? upcoming : !upcoming;
   });
@@ -186,7 +250,7 @@ export default function Bookings() {
           </View>
         ) : null}
         {!loading && !signedIn ? (
-          !guestBookingEnabled ? (
+          !(guestBookingEnabled || otpAuthEnabled) ? (
             <View style={styles.emptyWrap}>
               <Ionicons name="shield-checkmark-outline" size={48} color="#8A837A" />
               <Text style={styles.emptyTitle}>Verified sign-in is coming soon</Text>
@@ -197,7 +261,11 @@ export default function Bookings() {
             <View style={styles.emptyWrap}>
               <Ionicons name="person-circle-outline" size={56} color="#8A837A" />
               <Text style={styles.emptyTitle}>See your bookings</Text>
-              <Text style={styles.empty}>Use the same name and mobile number you booked with.</Text>
+              <Text style={styles.empty}>
+                {otpAuthEnabled
+                  ? 'Verify the same mobile number you used to join or book.'
+                  : 'Use the same name and mobile number you booked with.'}
+              </Text>
             </View>
             <Text style={styles.field}>Name</Text>
             <TextInput
@@ -209,6 +277,7 @@ export default function Bookings() {
               returnKeyType="next"
               blurOnSubmit={false}
               onSubmitEditing={() => phoneRef.current?.focus()}
+              accessibilityLabel="Your name"
             />
             <Text style={styles.field}>Mobile number</Text>
             <TextInput
@@ -217,14 +286,49 @@ export default function Bookings() {
               placeholder="10-digit number"
               placeholderTextColor="#8A837A"
               value={phone}
-              onChangeText={setPhone}
+              onChangeText={(value) => { setPhone(value); setOtpSent(false); setDevCodeHint(''); }}
               keyboardType="number-pad"
               inputMode="numeric"
               maxLength={10}
               inputAccessoryViewID={Platform.OS === 'ios' ? phoneAccessoryId : undefined}
+              accessibilityLabel="Mobile number"
             />
-            <TouchableOpacity style={[styles.btn, busy && styles.disabled]} disabled={busy} onPress={findBookings}>
-              <Text style={styles.btnText}>{busy ? 'Looking…' : 'Show my bookings'}</Text>
+            {otpAuthEnabled && otpSent ? (
+              <>
+                <Text style={styles.field}>SMS code</Text>
+                <TextInput
+                  style={styles.input}
+                  placeholder="6-digit code"
+                  placeholderTextColor="#8A837A"
+                  value={otpCode}
+                  onChangeText={setOtpCode}
+                  keyboardType="number-pad"
+                  inputMode="numeric"
+                  maxLength={8}
+                  accessibilityLabel="SMS code"
+                />
+                {devCodeHint ? <Text style={styles.devHint}>Local test code: {devCodeHint}</Text> : null}
+                <TouchableOpacity onPress={sendBookingsOtp} disabled={busy} accessibilityRole="button" accessibilityLabel="Resend code">
+                  <Text style={styles.link}>Resend code</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
+            <TouchableOpacity
+              style={[styles.btn, busy && styles.disabled]}
+              disabled={busy}
+              onPress={findBookings}
+              accessibilityRole="button"
+              accessibilityLabel={otpAuthEnabled && !otpSent ? 'Send code' : otpAuthEnabled ? 'Verify & show bookings' : 'Show my bookings'}
+            >
+              <Text style={styles.btnText}>
+                {busy
+                  ? (otpAuthEnabled && !otpSent ? 'Sending…' : 'Looking…')
+                  : otpAuthEnabled && !otpSent
+                    ? 'Send code'
+                    : otpAuthEnabled
+                      ? 'Verify & show bookings'
+                      : 'Show my bookings'}
+              </Text>
             </TouchableOpacity>
           </View>
           )
@@ -235,7 +339,7 @@ export default function Bookings() {
             <Text style={styles.emptyTitle}>{tab === 'upcoming' ? 'No upcoming bookings' : 'No past bookings'}</Text>
             <Text style={styles.empty}>{tab === 'upcoming' ? 'New bookings will appear here.' : 'Finished visits show up here.'}</Text>
             {tab === 'upcoming' ? (
-              <TouchableOpacity style={styles.btn} onPress={() => router.push('/')}>
+              <TouchableOpacity style={styles.btn} onPress={() => router.push('/discover')}>
                 <Text style={styles.btnText}>Find a salon</Text>
               </TouchableOpacity>
             ) : null}
@@ -304,6 +408,7 @@ const styles = StyleSheet.create({
   emptyTitle: { fontFamily: font.bold, fontSize: 20, color: '#1E2C26', marginTop: 14, textAlign: 'center', letterSpacing: -0.3 },
   empty: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, lineHeight: 20, textAlign: 'center' },
   field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 16, marginBottom: 8 },
+  devHint: { color: '#9A5724', fontFamily: font.medium, fontSize: 13, marginTop: 8 },
   queueCard: { backgroundColor: '#D5E6D8', borderRadius: 20, padding: 16, marginTop: 12, borderWidth: 1, borderColor: '#A9C7B0' },
   queueBadge: { alignSelf: 'flex-start', backgroundColor: '#1E2C26', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 8 },
   queueBadgeText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 11 },

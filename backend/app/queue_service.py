@@ -61,9 +61,13 @@ def public_queue_entry(doc: dict, *, now: datetime | None = None) -> dict:
         "started_at": iso_z(doc.get("started_at")),
         "finished_at": iso_z(doc.get("finished_at")),
         "estimated_start_at": iso_z(doc.get("estimated_start_at")),
+        "reserved_start_at": iso_z(doc.get("reserved_start_at")),
         "prompt_done": prompt_done,
         "payment_status": doc.get("payment_status"),
         "reference": doc.get("reference"),
+        "chair_no": int(doc["chair_no"]) if doc.get("chair_no") else None,
+        "staff_id": doc.get("staff_id"),
+        "staff_name": doc.get("staff_name"),
     }
 
 
@@ -260,12 +264,19 @@ async def refresh_wait_cache(salon: dict) -> dict:
         row = by_id.get(str(doc["_id"]))
         if not row:
             continue
+        patch = {
+            "estimated_start_at": row["estimated_start_at"],
+            "updated_at": now,
+        }
+        # Freeze first moment they were ready for a chair so grace does not reset on every poll.
+        if doc.get("status") == "waiting" and not doc.get("turn_ready_at"):
+            est = row["estimated_start_at"]
+            if est and est <= now:
+                patch["turn_ready_at"] = est
+                doc["turn_ready_at"] = est
         await db.queue_entries.update_one(
             {"_id": doc["_id"]},
-            {"$set": {
-                "estimated_start_at": row["estimated_start_at"],
-                "updated_at": now,
-            }},
+            {"$set": patch},
         )
     await db.salons.update_one(
         {"_id": salon["_id"]},
@@ -299,65 +310,101 @@ async def record_service_sample(salon_id: str, service_ids: list[str], actual_mi
             await db.service_duration_stats.insert_one(payload)
 
 
+def leave_ahead_for_salon(salon: dict | None) -> int:
+    """Minutes before ETA to nudge the next guest to leave now."""
+    if salon and salon.get("leave_ahead_min") is not None:
+        try:
+            return max(5, min(120, int(salon["leave_ahead_min"])))
+        except (TypeError, ValueError):
+            pass
+    return int(settings.NOTIFY_LEAVE_AHEAD_MIN)
+
+
 async def apply_queue_automation(salon: dict) -> dict:
     """Auto no-show past grace; log leave_now once per waiting entry."""
     now = utcnow()
     salon_id = str(salon["_id"])
     grace = int(salon.get("grace_no_show_min") or DEFAULT_GRACE_NO_SHOW_MIN)
-    leave_ahead = int(settings.NOTIFY_LEAVE_AHEAD_MIN)
+    leave_ahead = leave_ahead_for_salon(salon)
     entries = await list_active_entries(salon_id)
     no_shows = 0
     leave_now = 0
     warnings = 0
 
+    today_ist = to_ist(now).date()
+
+    async def mark_no_show(doc: dict, *, reason: str) -> None:
+        nonlocal no_shows
+        entry_id = str(doc["_id"])
+        await db.queue_entries.update_one(
+            {"_id": doc["_id"], "status": "waiting"},
+            {"$set": {
+                "status": "no_show",
+                "finished_at": now,
+                "updated_at": now,
+                "previous_status": "waiting",
+                "auto_no_show": True,
+                "auto_no_show_reason": reason,
+            }},
+        )
+        if doc.get("booking_id"):
+            await db.bookings.update_one(
+                {"_id": parse_object_id(doc["booking_id"])},
+                {"$set": {"status": "no_show", "updated_at": now}},
+            )
+        await log_event(
+            "no_show",
+            salon_id=salon_id,
+            user_id=doc.get("user_id"),
+            queue_entry_id=entry_id,
+            phone=doc.get("customer_phone"),
+            payload={"auto": True, "reason": reason},
+            idempotent=True,
+        )
+        no_shows += 1
+
     for doc in list(entries):
         if doc.get("status") != "waiting":
             continue
         entry_id = str(doc["_id"])
-        ready = doc.get("estimated_start_at") or doc.get("joined_at") or now
         person = _as_person(doc)
-        # Soft warning halfway through grace after ready
-        warn_at = ready + timedelta(minutes=max(1, grace // 2))
-        if now >= warn_at and now < ready + timedelta(minutes=grace):
-            if not await has_event("no_show_warning", entry_id):
-                await log_event(
-                    "no_show_warning",
-                    salon_id=salon_id,
-                    user_id=doc.get("user_id"),
-                    queue_entry_id=entry_id,
-                    phone=doc.get("customer_phone"),
-                    payload={"grace_no_show_min": grace},
-                    idempotent=True,
-                )
-                warnings += 1
-
-        if should_mark_no_show(person, now, grace_no_show_min=grace, turn_ready_at=ready):
-            await db.queue_entries.update_one(
-                {"_id": doc["_id"], "status": "waiting"},
-                {"$set": {
-                    "status": "no_show",
-                    "finished_at": now,
-                    "updated_at": now,
-                    "previous_status": "waiting",
-                    "auto_no_show": True,
-                }},
-            )
-            if doc.get("booking_id"):
-                await db.bookings.update_one(
-                    {"_id": parse_object_id(doc["booking_id"])},
-                    {"$set": {"status": "no_show", "updated_at": now}},
-                )
-            await log_event(
-                "no_show",
-                salon_id=salon_id,
-                user_id=doc.get("user_id"),
-                queue_entry_id=entry_id,
-                phone=doc.get("customer_phone"),
-                payload={"auto": True},
-                idempotent=True,
-            )
-            no_shows += 1
+        joined = doc.get("joined_at")
+        # Overnight leftovers: waiting from a previous IST day never stay on Today.
+        if joined and to_ist(joined).date() < today_ist:
+            await mark_no_show(doc, reason="overnight")
             continue
+
+        # Prefer frozen turn_ready_at so refresh_wait_cache cannot reset the grace clock.
+        ready = doc.get("turn_ready_at")
+        if ready is None:
+            est = doc.get("estimated_start_at")
+            if est and est <= now:
+                ready = est
+                if not doc.get("turn_ready_at"):
+                    await db.queue_entries.update_one(
+                        {"_id": doc["_id"]},
+                        {"$set": {"turn_ready_at": est, "updated_at": now}},
+                    )
+                    doc["turn_ready_at"] = est
+
+        if ready is not None:
+            warn_at = ready + timedelta(minutes=max(1, grace // 2))
+            if now >= warn_at and now < ready + timedelta(minutes=grace):
+                if not await has_event("no_show_warning", entry_id):
+                    await log_event(
+                        "no_show_warning",
+                        salon_id=salon_id,
+                        user_id=doc.get("user_id"),
+                        queue_entry_id=entry_id,
+                        phone=doc.get("customer_phone"),
+                        payload={"grace_no_show_min": grace},
+                        idempotent=True,
+                    )
+                    warnings += 1
+
+            if should_mark_no_show(person, now, grace_no_show_min=grace, turn_ready_at=ready):
+                await mark_no_show(doc, reason="grace")
+                continue
 
         est = doc.get("estimated_start_at")
         if est and now >= est - timedelta(minutes=leave_ahead):
@@ -397,9 +444,24 @@ async def build_owner_queue_payload(salon: dict) -> dict:
         "finished_at": {"$gte": now - timedelta(hours=16)},
     }).sort("finished_at", -1).to_list(50)
     needs_pay = unpaid
+    recent_no_shows = await db.queue_entries.find({
+        "salon_id": str(salon["_id"]),
+        "status": "no_show",
+        "finished_at": {"$gte": now - timedelta(hours=6)},
+    }).sort("finished_at", -1).to_list(20)
 
     services = salon.get("services") or []
     default_service_id = salon.get("default_service_id") or (services[0]["id"] if services else None)
+    today = to_ist(now).date()
+    staff = [
+        {
+            "id": person.get("id"),
+            "name": person.get("name"),
+            "on_leave": staff_on_leave(person, today),
+        }
+        for person in (salon.get("staff") or [])
+        if person.get("id") and person.get("name")
+    ]
     return {
         "salon": {
             "id": str(salon["_id"]),
@@ -419,12 +481,15 @@ async def build_owner_queue_payload(salon: dict) -> dict:
                 for s in services
                 if s.get("id") and s.get("name")
             ],
+            "staff": staff,
             "grace_no_show_min": int(salon.get("grace_no_show_min") or DEFAULT_GRACE_NO_SHOW_MIN),
+            "leave_ahead_min": leave_ahead_for_salon(salon),
             "done_prompt_buffer_min": int(salon.get("done_prompt_buffer_min") or DEFAULT_DONE_PROMPT_BUFFER_MIN),
         },
         "wait": wait,
         "entries": [public_queue_entry(doc, now=now) for doc in entries],
         "needs_payment": [public_queue_entry(doc, now=now) for doc in needs_pay],
+        "recent_no_shows": [public_queue_entry(doc, now=now) for doc in recent_no_shows],
         "automation": automation,
     }
 
@@ -647,10 +712,12 @@ async def customer_tracking_payload(user: dict) -> dict:
         entries = await list_active_entries(doc["salon_id"]) if salon else []
         position = waiting_position(entries, str(doc["_id"])) if doc.get("status") == "waiting" else None
         people_ahead = max(0, (position - 1)) if position else (wait or {}).get("people_ahead")
-        leave_ahead = int(settings.NOTIFY_LEAVE_AHEAD_MIN)
+        leave_ahead = leave_ahead_for_salon(salon)
         est = doc.get("estimated_start_at")
+        # Only nudge the next guest (#1). People further back should not leave home yet.
         head_out_soon = bool(
             doc.get("status") == "waiting"
+            and position == 1
             and est
             and now >= est - timedelta(minutes=leave_ahead)
         )
@@ -659,6 +726,10 @@ async def customer_tracking_payload(user: dict) -> dict:
             "position": position,
             "people_ahead": people_ahead if doc.get("status") == "waiting" else 0,
             "salon_name": (salon or {}).get("name") or "",
+            "salon_address": (salon or {}).get("address") or "",
+            "salon_area": (salon or {}).get("area") or "",
+            "salon_lat": (salon or {}).get("lat"),
+            "salon_lng": (salon or {}).get("lng"),
             "wait": wait,
             "head_out_soon": head_out_soon,
             "leave_ahead_min": leave_ahead,

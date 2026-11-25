@@ -48,13 +48,19 @@ class Settings(BaseSettings):
     SUPPORT_EMAIL: EmailStr = "support@spalon.app"
     USE_MEMORY_DB: bool = False
     CORS_ORIGINS: str = "*"
-    # Phase 5 — phone OTP (stub provider until a real SMS gateway is wired)
+    # Phase 5 — phone OTP. SMS_PROVIDER=stub logs only; msg91 sends via MSG91 SendOTP.
+    # Local .env.example enables OTP + fixed code; production must use MSG91 (or disable OTP).
     OTP_AUTH_ENABLED: bool = True
-    OTP_DEV_FIXED_CODE: str = "123456"
+    OTP_DEV_FIXED_CODE: str = ""
     OTP_CODE_TTL_SEC: int = 300
     OTP_MAX_ATTEMPTS: int = 5
     OTP_REQUEST_PER_PHONE_PER_HOUR: int = 8
     NOTIFY_LEAVE_AHEAD_MIN: int = 20
+    SMS_PROVIDER: str = "stub"  # stub | msg91
+    SMS_COUNTRY_CODE: str = "91"
+    MSG91_AUTH_KEY: Optional[str] = None
+    MSG91_OTP_TEMPLATE_ID: Optional[str] = None
+    EMAIL_PROVIDER: str = "stub"  # stub until SMTP/ESP is wired
 
     @model_validator(mode="after")
     def use_private_jwt_secret(self):
@@ -113,6 +119,22 @@ class Settings(BaseSettings):
                 self.RAZORPAY_WEBHOOK_SECRET,
             )):
                 errors.append("Razorpay payments require API keys and a webhook secret")
+            if self.OTP_DEV_FIXED_CODE and self.OTP_DEV_FIXED_CODE.strip():
+                errors.append("OTP_DEV_FIXED_CODE must be empty in production")
+            sms_provider = (self.SMS_PROVIDER or "stub").strip().lower()
+            if self.OTP_AUTH_ENABLED:
+                if sms_provider == "stub":
+                    errors.append("SMS_PROVIDER must be msg91 when OTP_AUTH_ENABLED in production")
+                elif sms_provider == "msg91":
+                    if not (self.MSG91_AUTH_KEY or "").strip():
+                        errors.append("MSG91_AUTH_KEY is required for SMS_PROVIDER=msg91")
+                    if not (self.MSG91_OTP_TEMPLATE_ID or "").strip():
+                        errors.append("MSG91_OTP_TEMPLATE_ID is required for SMS_PROVIDER=msg91")
+                else:
+                    errors.append("SMS_PROVIDER must be stub or msg91")
+            email_provider = (self.EMAIL_PROVIDER or "stub").strip().lower()
+            if email_provider not in {"stub", ""}:
+                errors.append("EMAIL_PROVIDER must be stub until an ESP is implemented")
             if errors:
                 raise ValueError("Invalid production configuration: " + "; ".join(errors))
             return self

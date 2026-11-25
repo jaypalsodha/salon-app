@@ -6,8 +6,10 @@ import * as Location from 'expo-location';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Ionicons } from '@expo/vector-icons';
 import { api } from '../../lib/api';
+import { readSecret } from '../../lib/session';
 import { colors, font } from '../../lib/theme';
 import { asWaitBadge, floatWaitLabel, WAIT_BADGE_COLORS, type WaitInfo } from '../../lib/waitBadge';
+import { setEntryRole } from '../../lib/entryRole';
 import { useLocale } from '../../lib/i18n';
 import { Banner } from '../../components/Banner';
 import { ChipRow } from '../../components/ChipRow';
@@ -145,6 +147,12 @@ export default function Discover() {
     }
   };
 
+  const goToSalonOwner = async () => {
+    await setEntryRole('owner');
+    const token = await readSecret('owner_token');
+    router.replace(token ? '/owner/desk' : '/owner/login');
+  };
+
   return (
     <SafeAreaView style={styles.container}>
       <ScrollView
@@ -162,16 +170,17 @@ export default function Discover() {
             </View>
             <Text style={styles.lede}>{lede}</Text>
           </View>
-          <View style={styles.headerActions}>
-            <LanguageSwitcher />
+          <View style={styles.headerRight}>
             <TouchableOpacity
-              style={styles.ownerPill}
-              onPress={() => router.push('/owner/login')}
+              style={styles.forSalons}
+              onPress={() => { void goToSalonOwner(); }}
               accessibilityRole="button"
-              accessibilityLabel="Salon owner sign in"
+              accessibilityLabel={t('discover.switchRole')}
             >
-              <Text style={styles.ownerPillText}>{t('discover.forSalons')}</Text>
+              <Ionicons name="storefront-outline" size={15} color="#1E2C26" />
+              <Text style={styles.forSalonsText}>{t('discover.forSalons')}</Text>
             </TouchableOpacity>
+            <LanguageSwitcher />
           </View>
         </View>
         <View style={styles.stickyTools}>
@@ -309,6 +318,15 @@ export default function Discover() {
           );
         })}
         <View style={styles.footerPad}>
+          <TouchableOpacity
+            style={styles.switchRole}
+            onPress={() => { void goToSalonOwner(); }}
+            accessibilityRole="button"
+            accessibilityLabel={t('discover.switchRole')}
+          >
+            <Text style={styles.switchRoleText}>{t('discover.salonOwners')}</Text>
+            <Ionicons name="chevron-forward" size={16} color="#5E5952" />
+          </TouchableOpacity>
           <LegalFooter />
         </View>
       </ScrollView>
@@ -322,9 +340,28 @@ const styles = StyleSheet.create({
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   wordmark: { fontSize: 24, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
   lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 2 },
-  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 },
-  ownerPill: { backgroundColor: '#1E2C26', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
-  ownerPillText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 13 },
+  headerRight: { alignItems: 'flex-end', gap: 8, flexShrink: 0 },
+  forSalons: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#E8EFE9',
+    borderWidth: 1,
+    borderColor: '#C9D9CD',
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  forSalonsText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
+  switchRole: {
+    marginTop: 22,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 8,
+  },
+  switchRoleText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 14 },
   stickyTools: { backgroundColor: '#F7F1E8', paddingTop: 3, paddingBottom: 6, zIndex: 2, elevation: 2, borderBottomWidth: 1, borderBottomColor: '#E8E0D3' },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 6 },
   searchWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderRadius: 16, paddingHorizontal: 13, height: 46, borderWidth: 1, borderColor: '#E8E0D3' },

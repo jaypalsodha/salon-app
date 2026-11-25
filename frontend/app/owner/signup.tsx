@@ -33,7 +33,7 @@ export default function Signup() {
   const [tagline, setTagline] = useState('');
   const [address, setAddress] = useState('');
   const [area, setArea] = useState('');
-  const [chairs, setChairs] = useState('3');
+  const [chairs, setChairs] = useState('5');
   const [openTime, setOpenTime] = useState('10:00');
   const [closeTime, setCloseTime] = useState('20:00');
   const [coords, setCoords] = useState({ lat: 23.185, lng: 72.618 });
@@ -202,8 +202,25 @@ export default function Signup() {
             <TextInput style={styles.input} placeholder="Tagline" placeholderTextColor="#8A837A" value={tagline} onChangeText={setTagline} />
             <TextInput style={styles.input} placeholder="Address" placeholderTextColor="#8A837A" value={address} onChangeText={setAddress} />
             <TextInput style={styles.input} placeholder="Area" placeholderTextColor="#8A837A" value={area} onChangeText={setArea} />
-            <Text style={styles.label}>Chairs</Text>
-            <TextInput style={styles.input} placeholder="3" placeholderTextColor="#8A837A" value={chairs} onChangeText={setChairs} keyboardType="number-pad" />
+            <Text style={styles.label}>Chairs (1–20)</Text>
+            <View style={styles.chairChips}>
+              {[1, 2, 3, 4, 5].map((n) => {
+                const on = Number(chairs) === n;
+                return (
+                  <TouchableOpacity
+                    key={n}
+                    style={[styles.chairChip, on && styles.chairChipOn]}
+                    onPress={() => setChairs(String(n))}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={`${n} chairs`}
+                  >
+                    <Text style={[styles.chairChipText, on && styles.chairChipTextOn]}>{n}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <TextInput style={styles.input} placeholder="Or type 6–20" placeholderTextColor="#8A837A" value={chairs} onChangeText={setChairs} keyboardType="number-pad" accessibilityLabel="Chairs" />
             <View style={styles.row}>
               <View style={styles.half}>
                 <Text style={styles.label}>Opens</Text>
@@ -283,6 +300,21 @@ const styles = StyleSheet.create({
   chipOn: { backgroundColor: '#1E2C26' },
   chipText: { color: '#1E2C26', fontFamily: font.medium },
   chipTextOn: { color: '#F7F1E8' },
+  chairChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
+  chairChip: {
+    minWidth: 48,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chairChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  chairChipText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
+  chairChipTextOn: { color: '#F7F1E8' },
   btn: { alignSelf: 'stretch', backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 52, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold },
   secondary: { backgroundColor: '#D5E6D8', borderRadius: 18, padding: 13, alignItems: 'center', marginBottom: 8 },

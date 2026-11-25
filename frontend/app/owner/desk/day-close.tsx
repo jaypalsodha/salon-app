@@ -1,7 +1,7 @@
-import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, ActivityIndicator, Platform } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, RefreshControl, TouchableOpacity, ActivityIndicator, Platform, Modal, Pressable, TextInput, Keyboard, useWindowDimensions, InputAccessoryView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { createElement, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type ComponentRef, type CSSProperties } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useScreenHeader } from '../../../lib/screenHeader';
 import { api, bearer } from '../../../lib/api';
@@ -28,6 +28,8 @@ import { Banner } from '../../../components/Banner';
 import { ChipRow } from '../../../components/ChipRow';
 import { OwnerDateTimeField } from '../../../components/OwnerDateTimeField';
 import { ScreenHeader } from '../../../components/ScreenHeader';
+
+const COLLECT_AMOUNT_ACCESSORY = 'spalon-money-collect-amount-done';
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -75,7 +77,13 @@ export default function DayClose() {
   const [moneyOnly, setMoneyOnly] = useState(false);
   const [busyId, setBusyId] = useState('');
   const [exporting, setExporting] = useState<'csv' | 'pdf' | ''>('');
+  const [collectBooking, setCollectBooking] = useState<any | null>(null);
+  const [collectAmount, setCollectAmount] = useState('');
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   const request = useRef(0);
+  const amountRef = useRef<ComponentRef<typeof TextInput> | null>(null);
+  const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   useScreenHeader({ headerShown: false, title: 'Money', headerTitle: 'Money' });
 
   const hasTeam = Boolean(salon && salon.staff.length > 0);
@@ -121,16 +129,54 @@ export default function DayClose() {
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
-  const collect = async (id: string) => {
-    setBusyId(id);
+  useEffect(() => {
+    if (!collectBooking) {
+      setKeyboardHeight(0);
+      return;
+    }
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, (event) => {
+      setKeyboardHeight(event.endCoordinates.height);
+    });
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardHeight(0));
+    const focusTimer = setTimeout(() => amountRef.current?.focus(), 280);
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+      clearTimeout(focusTimer);
+      setKeyboardHeight(0);
+    };
+  }, [collectBooking]);
+
+  const openCollect = (booking: any) => {
+    setCollectBooking(booking);
+    setCollectAmount(String(booking.price_snapshot ?? 0));
+  };
+
+  const confirmCollect = async () => {
+    if (!collectBooking) return;
+    const parsed = Number(String(collectAmount).replace(/[^\d]/g, ''));
+    if (!Number.isFinite(parsed) || parsed < 0) {
+      setError('Enter a valid amount');
+      return;
+    }
+    setBusyId(collectBooking.id);
     const { headers } = await bearer('owner_token');
-    const res = await api(`/api/owner/bookings/${id}/collect`, { method: 'POST', headers });
+    const res = await api(`/api/owner/bookings/${collectBooking.id}/collect`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ amount_inr: parsed }),
+    });
     setBusyId('');
     if (!res.ok) {
       setError(res.error);
       setNotice('');
       return;
     }
+    setCollectBooking(null);
+    setCollectAmount('');
+    Keyboard.dismiss();
     setError('');
     setNotice('Money recorded · Taken updated above');
     await load();
@@ -551,7 +597,7 @@ export default function DayClose() {
                     <TouchableOpacity
                       style={styles.collectBtn}
                       disabled={busyId === booking.id}
-                      onPress={() => collect(booking.id)}
+                      onPress={() => openCollect(booking)}
                       accessibilityLabel={`Got money ${amount}`}
                     >
                       <Text style={styles.collectText} numberOfLines={2}>
@@ -568,6 +614,101 @@ export default function DayClose() {
           </View>
         ) : null}
       </ScrollView>
+
+      <Modal
+        visible={Boolean(collectBooking)}
+        transparent
+        animationType="slide"
+        onRequestClose={() => {
+          Keyboard.dismiss();
+          setCollectBooking(null);
+        }}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={() => {
+              if (keyboardHeight > 0) {
+                Keyboard.dismiss();
+                return;
+              }
+              setCollectBooking(null);
+            }}
+          />
+          <View
+            style={[
+              styles.sheet,
+              {
+                marginBottom: keyboardHeight,
+                paddingBottom: keyboardHeight > 0 ? 12 : Math.max(16, insets.bottom + 8),
+                maxHeight: Math.max(280, windowHeight - keyboardHeight - 24),
+              },
+            ]}
+          >
+            <ScrollView keyboardShouldPersistTaps="handled" bounces={false} contentContainerStyle={styles.collectSheetContent}>
+              <Text style={styles.sheetTitle}>Collect money</Text>
+              <Text style={styles.sheetHint}>Booked amount is a start. Edit if they added hair, color, beard, or extras.</Text>
+              {collectBooking ? (
+                <>
+                  <Text style={styles.collectName}>{collectBooking.customer_name}</Text>
+                  <Text style={styles.collectMeta}>
+                    {collectBooking.service_name_snapshot} · booked {inr(Number(collectBooking.price_snapshot || 0))}
+                  </Text>
+                </>
+              ) : null}
+              <Text style={styles.amountLabel}>Amount received (₹)</Text>
+              <TextInput
+                ref={amountRef}
+                style={styles.amountInput}
+                value={collectAmount}
+                onChangeText={setCollectAmount}
+                keyboardType="number-pad"
+                inputMode="numeric"
+                accessibilityLabel="Amount received"
+                inputAccessoryViewID={Platform.OS === 'ios' ? COLLECT_AMOUNT_ACCESSORY : undefined}
+                returnKeyType="done"
+                blurOnSubmit
+                onSubmitEditing={() => Keyboard.dismiss()}
+              />
+              <TouchableOpacity
+                style={[styles.sheetCollectBtn, Boolean(busyId) && styles.disabled]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  void confirmCollect();
+                }}
+                disabled={Boolean(busyId)}
+                accessibilityRole="button"
+                accessibilityLabel="Got money"
+              >
+                <Ionicons name="cash-outline" size={18} color="#8A5A32" />
+                <Text style={styles.sheetCollectBtnText}>
+                  {busyId ? '…' : `Got money · ₹${String(collectAmount).replace(/[^\d]/g, '') || '0'}`}
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={styles.sheetCancel}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setCollectBooking(null);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel"
+              >
+                <Text style={styles.sheetCancelText}>Cancel</Text>
+              </TouchableOpacity>
+            </ScrollView>
+          </View>
+        </View>
+        {Platform.OS === 'ios' ? (
+          <InputAccessoryView nativeID={COLLECT_AMOUNT_ACCESSORY}>
+            <View style={styles.keyboardBar}>
+              <TouchableOpacity onPress={() => Keyboard.dismiss()} accessibilityRole="button" accessibilityLabel="Done" hitSlop={8}>
+                <Text style={styles.keyboardBarDone}>Done</Text>
+              </TouchableOpacity>
+            </View>
+          </InputAccessoryView>
+        ) : null}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -667,4 +808,57 @@ const styles = StyleSheet.create({
   emptyTight: { marginTop: 14, paddingHorizontal: 4 },
   emptyTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16, textAlign: 'center' },
   emptyBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  sheetBg: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(30,44,38,0.35)' },
+  sheetBackdrop: { flex: 1 },
+  sheet: {
+    backgroundColor: '#F7F1E8',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    gap: 8,
+  },
+  collectSheetContent: { paddingBottom: 8, gap: 4 },
+  sheetTitle: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 22 },
+  sheetHint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8 },
+  collectName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 18, marginBottom: 2 },
+  collectMeta: { color: '#5E5952', fontFamily: font.medium, fontSize: 13 },
+  amountLabel: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14, marginTop: 14, marginBottom: 6 },
+  amountInput: {
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    paddingHorizontal: 14,
+    color: '#1E2C26',
+    fontFamily: font.bold,
+    fontSize: 20,
+    marginBottom: 12,
+  },
+  sheetCollectBtn: {
+    minHeight: 46,
+    borderRadius: 15,
+    backgroundColor: '#EFE2D0',
+    borderWidth: 1,
+    borderColor: '#E0C9AE',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 7,
+    paddingHorizontal: 12,
+  },
+  sheetCollectBtnText: { color: '#8A5A32', fontFamily: font.bold, fontSize: 15 },
+  sheetCancel: { marginTop: 8, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  sheetCancelText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 15 },
+  disabled: { opacity: 0.45 },
+  keyboardBar: {
+    backgroundColor: '#EBE3D6',
+    borderTopWidth: 1,
+    borderTopColor: '#E8E0D3',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    alignItems: 'flex-end',
+  },
+  keyboardBarDone: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
 });

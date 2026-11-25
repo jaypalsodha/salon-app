@@ -251,6 +251,8 @@ async def my_bookings(user=Depends(get_current_user)):
             payload["salon_name"] = salon.get("name")
             payload["salon_area"] = salon.get("area")
             payload["salon_address"] = salon.get("address")
+            payload["salon_lat"] = salon.get("lat")
+            payload["salon_lng"] = salon.get("lng")
         results.append(payload)
     return results
 
@@ -266,6 +268,8 @@ async def get_booking(booking_id: str, user=Depends(get_current_user)):
         payload["salon_name"] = salon.get("name")
         payload["salon_area"] = salon.get("area")
         payload["salon_address"] = salon.get("address")
+        payload["salon_lat"] = salon.get("lat")
+        payload["salon_lng"] = salon.get("lng")
     return payload
 
 

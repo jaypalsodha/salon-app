@@ -5,13 +5,27 @@ import bcrypt
 import httpx
 import hashlib
 from datetime import datetime, timedelta
-from app.database import db
+from app.database import db, parse_object_id
 from app.config import settings
 from app.lockout import clear_lockout, failure_message, record_failure
-from app.models import OwnerCreate, OwnerLogin, GuestCreate, GoogleSession, OtpRequest, OtpVerify
+from app.models import (
+    OwnerChangePassword,
+    OwnerCreate,
+    OwnerForgotPassword,
+    OwnerLogin,
+    OwnerResetPassword,
+    GuestCreate,
+    GoogleSession,
+    OtpRequest,
+    OtpVerify,
+)
 from app.otp import request_otp, verify_otp
+from app.messaging import deliver_email, email_provider
 from bson import ObjectId
 import secrets
+
+OWNER_RESET_TTL_SEC = 15 * 60
+OWNER_RESET_PER_EMAIL_PER_HOUR = 5
 
 EMERGENT_SESSION_URL = "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data"
 
@@ -148,6 +162,146 @@ async def owner_login(data: OwnerLogin):
     }
 
 
+@router.post("/owner/change-password")
+async def owner_change_password(data: OwnerChangePassword, owner=Depends(get_current_owner)):
+    if not verify_password(data.current_password, owner.get("password_hash", "")):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    if data.current_password == data.new_password:
+        raise HTTPException(status_code=400, detail="New password must be different")
+    await db.owners.update_one(
+        {"_id": owner["_id"]},
+        {"$set": {"password_hash": hash_password(data.new_password), "updated_at": datetime.utcnow()}},
+    )
+    return {"ok": True}
+
+
+def _reset_pepper() -> str:
+    return (settings.JWT_SECRET or "local")[:48]
+
+
+def hash_owner_reset_code(email: str, code: str) -> str:
+    raw = f"owner-reset:{email}:{code}:{_reset_pepper()}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def generate_owner_reset_code() -> str:
+    if settings.ENVIRONMENT in {"development", "test"} and settings.OTP_DEV_FIXED_CODE:
+        digits = "".join(ch for ch in settings.OTP_DEV_FIXED_CODE if ch.isdigit())
+        if len(digits) >= 4:
+            return digits[:6].ljust(6, "0")[:6]
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+@router.post("/owner/forgot-password")
+async def owner_forgot_password(data: OwnerForgotPassword, request: Request):
+    """Email a reset code. Always returns ok so emails cannot be enumerated."""
+    email = str(data.email).lower()
+    now = datetime.utcnow()
+    ip = client_ip(request)
+    hour_ago = now - timedelta(hours=1)
+
+    recent_email = await db.owner_password_resets.count_documents({
+        "email": email,
+        "created_at": {"$gte": hour_ago},
+    })
+    if recent_email >= OWNER_RESET_PER_EMAIL_PER_HOUR:
+        raise HTTPException(status_code=429, detail="Too many reset emails. Try again later.")
+
+    recent_ip = await db.owner_password_resets.count_documents({
+        "ip": ip,
+        "created_at": {"$gte": hour_ago},
+    })
+    if recent_ip >= OWNER_RESET_PER_EMAIL_PER_HOUR * 2:
+        raise HTTPException(status_code=429, detail="Too many reset emails. Try again later.")
+
+    owner = await db.owners.find_one({"email": email, "deleted_at": None})
+    out = {"ok": True, "expires_in_sec": OWNER_RESET_TTL_SEC}
+    if not owner:
+        # Same shape as a real send so callers cannot probe accounts.
+        return out
+
+    code = generate_owner_reset_code()
+    await db.owner_password_resets.update_many(
+        {"email": email, "consumed_at": None},
+        {"$set": {"consumed_at": now, "updated_at": now}},
+    )
+    inserted = await db.owner_password_resets.insert_one({
+        "email": email,
+        "owner_id": str(owner["_id"]),
+        "code_hash": hash_owner_reset_code(email, code),
+        "attempts": 0,
+        "max_attempts": 5,
+        "ip": ip,
+        "consumed_at": None,
+        "expires_at": now + timedelta(seconds=OWNER_RESET_TTL_SEC),
+        "created_at": now,
+        "updated_at": now,
+    })
+    await deliver_email(
+        to_email=email,
+        subject="Spalon password reset code",
+        body=(
+            f"Your Spalon salon owner reset code is {code}. "
+            f"It expires in {OWNER_RESET_TTL_SEC // 60} minutes. "
+            "If you did not ask for this, you can ignore the email."
+        ),
+        purpose="owner_password_reset",
+        payload={
+            "reset_id": str(inserted.inserted_id),
+            "ttl_sec": OWNER_RESET_TTL_SEC,
+        },
+    )
+    if settings.ENVIRONMENT in {"development", "test"} and email_provider() == "stub":
+        out["dev_code"] = code
+    return out
+
+
+@router.post("/owner/reset-password")
+async def owner_reset_password(data: OwnerResetPassword):
+    email = str(data.email).lower()
+    now = datetime.utcnow()
+    owner = await db.owners.find_one({"email": email, "deleted_at": None})
+    if not owner:
+        raise HTTPException(status_code=400, detail="Invalid code or email")
+
+    open_resets = await db.owner_password_resets.find({
+        "email": email,
+        "consumed_at": None,
+        "expires_at": {"$gt": now},
+    }).sort("created_at", -1).to_list(1)
+    challenge = open_resets[0] if open_resets else None
+    if not challenge:
+        raise HTTPException(status_code=400, detail="Code expired. Request a new one.")
+
+    attempts = int(challenge.get("attempts") or 0)
+    max_attempts = int(challenge.get("max_attempts") or 5)
+    if attempts >= max_attempts:
+        raise HTTPException(status_code=400, detail="Too many attempts. Request a new code.")
+
+    expected = challenge.get("code_hash")
+    provided = hash_owner_reset_code(email, data.code)
+    if not expected or not secrets.compare_digest(str(expected), provided):
+        await db.owner_password_resets.update_one(
+            {"_id": challenge["_id"]},
+            {"$set": {"attempts": attempts + 1, "updated_at": now}},
+        )
+        raise HTTPException(status_code=400, detail="Invalid code or email")
+
+    if verify_password(data.new_password, owner.get("password_hash", "")):
+        raise HTTPException(status_code=400, detail="New password must be different")
+
+    await db.owners.update_one(
+        {"_id": owner["_id"]},
+        {"$set": {"password_hash": hash_password(data.new_password), "updated_at": now}},
+    )
+    await db.owner_password_resets.update_one(
+        {"_id": challenge["_id"]},
+        {"$set": {"consumed_at": now, "updated_at": now}},
+    )
+    await clear_lockout(email)
+    return {"ok": True}
+
+
 @router.post("/auth/guest")
 async def guest_session(data: GuestCreate):
     if not settings.ALLOW_UNVERIFIED_GUEST_AUTH:
@@ -189,6 +343,8 @@ async def otp_request(data: OtpRequest, request: Request):
             raise HTTPException(503, "Phone verification is not enabled") from exc
         if code == "rate_limited":
             raise HTTPException(429, "Too many codes sent. Try again later.") from exc
+        if code == "sms_failed":
+            raise HTTPException(503, "Could not send SMS. Try again shortly.") from exc
         raise HTTPException(400, "Could not send code") from exc
 
 
@@ -306,13 +462,51 @@ async def get_current_user(credentials: HTTPAuthorizationCredentials = Depends(s
 
 @router.delete("/auth/account")
 async def delete_customer_account(user=Depends(get_current_user)):
-    """Soft-delete the signed-in customer and cancel upcoming visits."""
+    """Soft-delete the signed-in customer, clear the live queue, and cancel upcoming visits."""
+    from app.queue_service import refresh_wait_cache
     from app.routers.bookings import held_starts, release_blocks
     from app.timeutil import utcnow
 
     now = utcnow()
+    user_id = user["_id"]
+    user_id_str = str(user_id)
+
+    active_queue = await db.queue_entries.find({
+        "user_id": {"$in": [user_id, user_id_str]},
+        "status": {"$in": ["waiting", "in_service"]},
+    }).to_list(50)
+    cancelled_queue = 0
+    salon_ids: set[str] = set()
+    for entry in active_queue:
+        result = await db.queue_entries.update_one(
+            {"_id": entry["_id"], "status": entry.get("status")},
+            {"$set": {
+                "status": "cancelled",
+                "finished_at": now,
+                "updated_at": now,
+                "previous_status": entry.get("status"),
+            }},
+        )
+        if not result.matched_count:
+            continue
+        cancelled_queue += 1
+        if entry.get("salon_id"):
+            salon_ids.add(str(entry["salon_id"]))
+        if entry.get("booking_id"):
+            linked = await db.bookings.find_one({"_id": parse_object_id(entry["booking_id"])})
+            if linked and linked.get("status") in {"confirmed", "pending_payment"}:
+                await db.bookings.update_one(
+                    {"_id": linked["_id"], "status": linked["status"]},
+                    {"$set": {"status": "cancelled", "updated_at": now}},
+                )
+
+    for salon_id in salon_ids:
+        salon = await db.salons.find_one({"_id": parse_object_id(salon_id)})
+        if salon:
+            await refresh_wait_cache(salon)
+
     upcoming = await db.bookings.find({
-        "user_id": user["_id"],
+        "user_id": user_id,
         "status": {"$in": ["confirmed", "pending_payment"]},
         "start_at": {"$gt": now},
     }).to_list(200)
@@ -332,11 +526,11 @@ async def delete_customer_account(user=Depends(get_current_user)):
             cancelled += 1
 
     await db.user_sessions.update_many(
-        {"user_id": user["_id"]},
+        {"user_id": user_id},
         {"$set": {"expires_at": now - timedelta(seconds=1)}},
     )
     await db.users.update_one(
-        {"_id": user["_id"]},
+        {"_id": user_id},
         {"$set": {
             "deleted_at": now,
             "name": "Deleted user",
@@ -350,5 +544,6 @@ async def delete_customer_account(user=Depends(get_current_user)):
     return {
         "ok": True,
         "cancelled_upcoming": cancelled,
-        "message": "Account deleted. Upcoming visits were cancelled.",
+        "cancelled_queue": cancelled_queue,
+        "message": "Account deleted. Live queue places and upcoming visits were cancelled.",
     }

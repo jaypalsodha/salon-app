@@ -15,7 +15,7 @@ from app.routers.bookings import (
     reserve_blocks,
 )
 from app.routers.salons import DEFAULT_PHOTO
-from app.models import RescheduleCreate, SalonCreate, StaffAssign, StaffUpdate, WalkInCreate
+from app.models import QueueCollectBody, RescheduleCreate, SalonCreate, StaffAssign, StaffUpdate, WalkInCreate
 from app.timeutil import IST, block_starts, iso_z, utcnow, week_hours
 from app.timeutil import to_ist
 from app.staffing import available_capacity, staff_on_leave
@@ -55,6 +55,13 @@ async def owner_me(owner=Depends(get_current_owner)):
                     for person in (found.get("staff") or [])
                     if person.get("id") and person.get("name")
                 ],
+                "grace_no_show_min": int(found.get("grace_no_show_min") or 10),
+                "leave_ahead_min": int(
+                    found["leave_ahead_min"]
+                    if found.get("leave_ahead_min") is not None
+                    else settings.NOTIFY_LEAVE_AHEAD_MIN
+                ),
+                "default_service_id": found.get("default_service_id"),
             }
     return {
         "name": owner.get("name"),
@@ -73,6 +80,10 @@ async def update_salon(data: SalonCreate, owner=Depends(get_current_owner)):
     ):
         raise HTTPException(status_code=403, detail="Salon registration is currently invitation-only")
     salon_data = data.model_dump()
+    # Keep prior queue settings when the client omits them (legacy PUT bodies).
+    for key in ("grace_no_show_min", "leave_ahead_min", "default_service_id"):
+        if salon_data.get(key) is None:
+            salon_data.pop(key, None)
     if salon_data.get("hours"):
         ordered = week_hours(salon_data)
         salon_data["hours"] = ordered
@@ -103,6 +114,10 @@ async def update_salon(data: SalonCreate, owner=Depends(get_current_owner)):
         await db.salons.update_one({"_id": parse_object_id(owner["salon_id"])}, {"$set": salon_data})
         salon_id = owner["salon_id"]
     else:
+        salon_data.setdefault("grace_no_show_min", 10)
+        salon_data.setdefault("leave_ahead_min", int(settings.NOTIFY_LEAVE_AHEAD_MIN))
+        if not salon_data.get("default_service_id") and salon_data.get("services"):
+            salon_data["default_service_id"] = salon_data["services"][0]["id"]
         salon_data["rating_sum"] = 0
         salon_data["rating_count"] = 0
         salon_data["created_at"] = utcnow()
@@ -276,12 +291,74 @@ async def mark_noshow(booking_id: str, owner=Depends(get_current_owner)):
     return {"ok": True}
 
 
+async def _queue_entry_for_booking(booking_id) -> dict | None:
+    return await db.queue_entries.find_one({"booking_id": str(booking_id)})
+
+
+async def _assert_booking_not_in_chair(booking_id) -> dict | None:
+    """Block cancel/reschedule once the guest is in the chair."""
+    entry = await _queue_entry_for_booking(booking_id)
+    if entry and entry.get("status") == "in_service":
+        raise HTTPException(400, "Finish this guest before changing the booking")
+    return entry
+
+
+async def _sync_queue_after_booking_change(booking: dict, *, new_start=None, cancelled: bool = False) -> None:
+    """Keep Today in sync when an owner cancels or moves a booked visit."""
+    from app.queue_service import refresh_wait_cache
+
+    entry = await _queue_entry_for_booking(booking["_id"])
+    if not entry or entry.get("status") not in {"waiting", "in_service"}:
+        return
+    now = utcnow()
+    salon = await db.salons.find_one({"_id": parse_object_id(booking["salon_id"])})
+
+    def drop_from_queue() -> None:
+        return db.queue_entries.update_one(
+            {"_id": entry["_id"], "status": entry.get("status")},
+            {"$set": {
+                "status": "cancelled",
+                "finished_at": now,
+                "updated_at": now,
+                "previous_status": entry.get("status"),
+            }},
+        )
+
+    if cancelled:
+        await drop_from_queue()
+        if salon:
+            await refresh_wait_cache(salon)
+        return
+
+    if new_start is None or entry.get("status") != "waiting":
+        return
+
+    today = to_ist(now).date()
+    if to_ist(new_start).date() != today:
+        # Moved off today — drop from LIVE QUEUE until that day syncs.
+        await drop_from_queue()
+    else:
+        await db.queue_entries.update_one(
+            {"_id": entry["_id"], "status": "waiting"},
+            {"$set": {
+                "reserved_start_at": new_start,
+                "estimated_start_at": new_start,
+                "updated_at": now,
+                "turn_ready_at": None,
+            }},
+        )
+    if salon:
+        await refresh_wait_cache(salon)
+
+
 @router.post("/owner/bookings/{booking_id}/reschedule")
 async def reschedule_owner_booking(booking_id: str, data: RescheduleCreate, owner=Depends(get_current_owner)):
     booking = await _owner_booking(booking_id, owner)
     if booking["status"] != "confirmed":
         raise HTTPException(400, "Cannot move this visit")
-    if as_utc_naive(booking["start_at"]) <= utcnow():
+    entry = await _assert_booking_not_in_chair(booking["_id"])
+    started = as_utc_naive(booking["start_at"]) <= utcnow()
+    if started and not (entry and entry.get("status") == "waiting"):
         raise HTTPException(400, "Visit has already started")
     salon = await db.salons.find_one({"_id": parse_object_id(owner["salon_id"]), "is_active": True})
     if not salon:
@@ -304,6 +381,7 @@ async def reschedule_owner_booking(booking_id: str, data: RescheduleCreate, owne
         await release_blocks(booking["salon_id"], fresh)
         raise HTTPException(400, "Cannot move this visit")
     await release_blocks(booking["salon_id"], [start for start in old_blocks if start not in new_set])
+    await _sync_queue_after_booking_change(booking, new_start=new_start)
     return {"ok": True, "start_at": iso_z(new_start)}
 
 
@@ -333,19 +411,43 @@ async def assign_staff(booking_id: str, data: StaffAssign, owner=Depends(get_cur
 
 
 @router.post("/owner/bookings/{booking_id}/collect")
-async def collect_payment(booking_id: str, owner=Depends(get_current_owner)):
+async def collect_payment(
+    booking_id: str,
+    owner=Depends(get_current_owner),
+    data: QueueCollectBody | None = None,
+):
     booking = await _owner_booking(booking_id, owner)
     if booking["status"] not in ("confirmed", "done"):
         raise HTTPException(400, "This visit cannot be marked paid")
     if booking.get("payment_status") in ("collected", "paid"):
         return {"ok": True}
+    body = data or QueueCollectBody()
+    amount = body.amount_inr
+    if amount is None:
+        amount = int(booking.get("price_snapshot") or 0)
+    now = utcnow()
     result = await db.bookings.update_one(
         {"_id": booking["_id"], "status": booking["status"]},
-        {"$set": {"payment_status": "collected", "updated_at": utcnow()}},
+        {"$set": {
+            "payment_status": "collected",
+            "price_snapshot": int(amount),
+            "updated_at": now,
+        }},
     )
     if result.matched_count == 0:
         raise HTTPException(400, "This visit cannot be marked paid")
-    return {"ok": True}
+    # Keep linked queue entry Totals in sync when extras were added.
+    if booking.get("queue_entry_id"):
+        await db.queue_entries.update_one(
+            {"_id": parse_object_id(booking["queue_entry_id"])},
+            {"$set": {"payment_status": "collected", "price_snapshot": int(amount), "updated_at": now}},
+        )
+    else:
+        await db.queue_entries.update_one(
+            {"booking_id": str(booking["_id"])},
+            {"$set": {"payment_status": "collected", "price_snapshot": int(amount), "updated_at": now}},
+        )
+    return {"ok": True, "amount_inr": int(amount)}
 
 
 @router.post("/owner/bookings/{booking_id}/uncollect")
@@ -372,7 +474,10 @@ async def cancel_owner_booking(booking_id: str, owner=Depends(get_current_owner)
     booking = await _owner_booking(booking_id, owner)
     if booking["status"] not in ("confirmed", "pending_payment"):
         raise HTTPException(400, "Cannot cancel this booking")
-    if as_utc_naive(booking["start_at"]) <= utcnow():
+    entry = await _assert_booking_not_in_chair(booking["_id"])
+    started = as_utc_naive(booking["start_at"]) <= utcnow()
+    # Allow cancel for overdue booked guests still waiting on Today.
+    if started and not (entry and entry.get("status") == "waiting"):
         raise HTTPException(400, "Visit has already started")
 
     update = {"status": "cancelled", "updated_at": utcnow()}
@@ -387,6 +492,7 @@ async def cancel_owner_booking(booking_id: str, owner=Depends(get_current_owner)
     if result.matched_count == 0:
         raise HTTPException(400, "Cannot cancel this booking")
     await release_blocks(booking["salon_id"], held_starts(booking))
+    await _sync_queue_after_booking_change(booking, cancelled=True)
     return {"ok": True}
 
 

@@ -3,28 +3,30 @@ export type LegalSlug = 'privacy' | 'terms' | 'cancellation';
 export const LEGAL_PAGES: Record<LegalSlug, { title: string; summary: string; sections: { heading: string; body: string[] }[] }> = {
   privacy: {
     title: 'Privacy',
-    summary: 'How Spalon handles salon discovery, bookings, and customer contact details.',
+    summary: 'How Spalon handles salon discovery, live queue, bookings, and phone verification.',
     sections: [
       {
         heading: 'What we collect',
         body: [
-          'When you book, Spalon stores your name, mobile number, chosen salon and service, appointment time, booking reference, and payment or refund status.',
-          'Salon owners can see customer name and phone for their own bookings so they can honour the visit.',
+          'When you book or join a live queue, Spalon stores your name, mobile number, chosen salon and service, visit time or queue place, booking or queue reference, and payment or refund status.',
+          'To verify your phone we may send a one-time code (OTP). We store a hashed challenge for a short time — not the code in plain text after verification.',
+          'Salon owners can see customer name and phone for their own queue and bookings so they can call you or honour the visit.',
           'Support requests store the details you submit, including email and any booking reference you provide.',
         ],
       },
       {
         heading: 'How we use it',
         body: [
-          'We use this information to create and manage salon appointments, show your booking history, help salon owners run their chair schedule, and resolve support or refund cases.',
+          'We use this information to create and manage salon appointments and live-queue places, show your visit history, help salon owners run their chair schedule, and resolve support or refund cases.',
+          'Live wait estimates and “your turn” style alerts are based on the salon queue. Until SMS or push is enabled for your market, those alerts may only appear in the app while it is open.',
           'Spalon does not sell customer contact details.',
         ],
       },
       {
         heading: 'Your choices',
         body: [
-          'You can cancel or reschedule a visit before it starts from the booking screen.',
-          'Signed-in customers can delete their account in the app. That cancels upcoming visits and removes the profile used for sign-in.',
+          'You can leave a live queue from the tracking screen, or cancel or reschedule a booked visit before it starts.',
+          'Signed-in customers can delete their account in the app. That cancels active queue places and upcoming visits, and removes the profile used for sign-in.',
           'You can also email support to request access, correction, or deletion. Booking records needed for salon operations or refunds may be retained for a limited period.',
         ],
       },
@@ -32,27 +34,27 @@ export const LEGAL_PAGES: Record<LegalSlug, { title: string; summary: string; se
   },
   terms: {
     title: 'Terms of use',
-    summary: 'Spalon helps customers discover salons and book appointments in Gandhinagar.',
+    summary: 'Spalon helps customers discover salons, join a live queue, and book appointments in Gandhinagar.',
     sections: [
       {
         heading: 'Using Spalon',
         body: [
-          'Spalon lists salon services and available times. A confirmed booking reserves a chair for the service and time you choose.',
-          'Provide an accurate name and Indian mobile number so the salon can reach you about the visit.',
-          'Salon owners manage their own listings, prices, hours, and team availability. Listing details can change when an owner updates them.',
+          'Spalon lists salon services, live wait, and available times. Join Queue places you in today’s line; Book for later reserves a chair for a chosen time.',
+          'Provide an accurate name and Indian mobile number. We may ask you to verify the number with a one-time code before joining or booking.',
+          'Salon owners manage their own listings, prices, hours, team, and Open / Busy / Closed status. Listing details can change when an owner updates them.',
         ],
       },
       {
         heading: 'Payment',
         body: [
           'Unless online payments are enabled for a booking, payment is due at the salon when you arrive.',
-          'Show your booking reference at the chair. The amount shown is the service price at the time of booking.',
+          'Show your booking or queue reference at the chair. The amount shown is the service price at the time of booking; the salon may adjust for extras.',
         ],
       },
       {
         heading: 'Fair use',
         body: [
-          'Do not create fake bookings, harass salon staff, or misuse customer or owner contact details.',
+          'Do not create fake bookings or queue places, harass salon staff, or misuse customer or owner contact details.',
           'Spalon may suspend accounts that abuse the service or create operational risk for salons.',
         ],
       },
@@ -60,13 +62,14 @@ export const LEGAL_PAGES: Record<LegalSlug, { title: string; summary: string; se
   },
   cancellation: {
     title: 'Cancellation and refunds',
-    summary: 'How cancellations work for customers and salons, and when refunds need manual review.',
+    summary: 'How cancellations work for queue places, bookings, and when refunds need manual review.',
     sections: [
       {
         heading: 'Changing a visit',
         body: [
-          'Customers can cancel or reschedule any time before the appointment starts from the booking screen.',
-          'Salon owners may also cancel before the visit starts if the salon cannot honour the booking.',
+          'Customers can leave a live queue from tracking, or cancel or reschedule a booked visit any time before it starts from the booking screen.',
+          'Deleting your account also cancels active queue places and upcoming bookings.',
+          'Salon owners may mark Didn’t come, cancel before the visit starts, or close the queue if the salon cannot honour the place.',
         ],
       },
       {

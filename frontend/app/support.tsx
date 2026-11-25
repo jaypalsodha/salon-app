@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Banner } from '../components/Banner';
 import { LegalFooter } from '../components/LegalFooter';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { api } from '../lib/api';
+import { api, bearer } from '../lib/api';
 import { font } from '../lib/theme';
 import { useScreenHeader } from '../lib/screenHeader';
 
@@ -27,8 +27,10 @@ const CATEGORIES: Category[] = [
 
 export default function SupportScreen() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ from?: string }>();
+  const fromOwner = String(params.from || '') === 'owner';
   const [supportEmail, setSupportEmail] = useState('support@spalon.app');
-  const [category, setCategory] = useState('booking');
+  const [category, setCategory] = useState(fromOwner ? 'listing' : 'booking');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [bookingReference, setBookingReference] = useState('');
@@ -51,7 +53,26 @@ export default function SupportScreen() {
     });
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const { token, headers } = await bearer('owner_token');
+      if (!token) return;
+      const me = await api<{ name?: string; email?: string; salon?: { name?: string } }>('/api/owner/me', { headers });
+      if (!active || !me.ok || !me.data) return;
+      if (me.data.name) setName(me.data.name);
+      if (me.data.email) setEmail(me.data.email);
+      if (fromOwner) setCategory((current) => (current === 'booking' ? 'listing' : current));
+    })();
+    return () => { active = false; };
+  }, [fromOwner]);
+
   const mailto = useMemo(() => `mailto:${supportEmail}`, [supportEmail]);
+  const backFallback = fromOwner ? '/owner/desk' : '/';
+  const goBack = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace(backFallback);
+  };
 
   const submit = async () => {
     setError('');
@@ -94,13 +115,15 @@ export default function SupportScreen() {
       <ScreenHeader
         kicker="HELP"
         title="Support"
-        fallback="/"
-        onBack={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+        fallback={backFallback}
+        onBack={goBack}
       />
       <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.content}>
         <Text style={styles.title}>Contact Spalon</Text>
         <Text style={styles.lede}>
-          Email is our support channel. Include your booking reference when you have one. We do not ask for OTPs, passwords, or full payment credentials.
+          {fromOwner
+            ? 'Owners use this for listing, desk, or sign-in help. Email is our support channel. We do not ask for OTPs, passwords, or full payment credentials.'
+            : 'Email is our support channel. Include your booking reference when you have one. We do not ask for OTPs, passwords, or full payment credentials.'}
         </Text>
 
         <TouchableOpacity style={styles.emailCard} onPress={() => Linking.openURL(mailto)} accessibilityRole="link">

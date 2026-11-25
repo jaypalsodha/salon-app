@@ -9,11 +9,13 @@
     "userInterfaceStyle": "light",
     "ios": {
       "supportsTablet": true,
+      "bundleIdentifier": "app.spalon.strandlive",
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "Show salons with free chairs near you"
       }
     },
     "android": {
+      "package": "app.spalon.strandlive",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#1E2C26"

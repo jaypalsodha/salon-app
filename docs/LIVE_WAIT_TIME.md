@@ -38,7 +38,7 @@ Additive Mongo collections/indexes created on startup:
 - `service_duration_stats`
 - `notification_log` (Phase 5)
 
-Salon fields (written by later APIs): `live_status`, grace/buffer settings, `wait_cache`, `default_service_id`.
+Salon fields: `live_status`, `grace_no_show_min`, `leave_ahead_min` (optional override of `NOTIFY_LEAVE_AHEAD_MIN`), `wait_cache`, `default_service_id`. Owner edits grace / leave-now / default service on Salon settings → Queue tab (`PUT /api/owner/salon`).
 
 ## Phase 3 — Owner live queue
 
@@ -92,10 +92,10 @@ Customer: Discover badge → salon → Join Queue → tracking #N → Leave queu
 - Dev/test: fixed `OTP_DEV_FIXED_CODE` (default `123456`); response may include `dev_code`
 - Sessions use `auth_method: phone_otp` (works even when guest auth is off)
 
-**Notifications (stub)**
+**Notifications**
 
-- `notification_log` events: `otp_sent`, `queue_joined`, `leave_now`, `your_turn`, `no_show_warning`, `no_show`, `queue_cancelled`
-- No real SMS/WhatsApp/push yet
+- `notification_log` events: `otp_sent`, `queue_joined`, `leave_now`, `your_turn`, `no_show_warning`, `no_show`, `queue_cancelled`, `owner_password_reset`
+- Delivery: `app/messaging.py` — `SMS_PROVIDER=stub` (local) or `msg91` (SendOTP with Spalon-generated code). Leave-now / WhatsApp / push still log-only.
 
 **Automation**
 

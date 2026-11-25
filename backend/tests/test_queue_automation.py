@@ -87,6 +87,39 @@ class QueueAutomationTests(unittest.IsolatedAsyncioTestCase):
                 1,
             )
 
+    async def test_leave_now_uses_salon_leave_ahead_min(self):
+        # 25 min out is outside env default 20, but inside salon override 30.
+        self.salon["leave_ahead_min"] = 30
+        self.entry["estimated_start_at"] = NOW + timedelta(minutes=25)
+        self.entry["joined_at"] = NOW - timedelta(minutes=2)
+        with self._stack():
+            result = await apply_queue_automation(self.salon)
+            self.assertEqual(result["leave_now"], 1)
+            self.assertEqual(
+                sum(1 for row in self.db.notification_log.documents if row["event"] == "leave_now"),
+                1,
+            )
+
+    async def test_overnight_waiting_cleared(self):
+        self.entry["joined_at"] = NOW - timedelta(days=2)
+        self.entry["estimated_start_at"] = NOW + timedelta(minutes=5)
+        self.entry.pop("turn_ready_at", None)
+        with self._stack():
+            result = await apply_queue_automation(self.salon)
+            self.assertEqual(result["no_shows"], 1)
+            self.assertEqual(self.db.queue_entries.documents[0]["status"], "no_show")
+            self.assertEqual(self.db.queue_entries.documents[0].get("auto_no_show_reason"), "overnight")
+
+    async def test_grace_uses_frozen_turn_ready_at(self):
+        # Moving estimated_start_at must not reset grace once turn_ready_at is set.
+        self.entry["turn_ready_at"] = NOW - timedelta(minutes=15)
+        self.entry["estimated_start_at"] = NOW + timedelta(minutes=30)
+        self.entry["joined_at"] = NOW - timedelta(minutes=40)
+        with self._stack():
+            result = await apply_queue_automation(self.salon)
+            self.assertEqual(result["no_shows"], 1)
+            self.assertEqual(self.db.queue_entries.documents[0].get("auto_no_show_reason"), "grace")
+
 
 if __name__ == "__main__":
     unittest.main()

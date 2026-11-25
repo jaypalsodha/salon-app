@@ -1,4 +1,4 @@
-"""Phone OTP challenges (stub delivery). Real SMS provider can replace issue_code later."""
+"""Phone OTP challenges. Delivery goes through app.messaging (stub or MSG91)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 
 from app.config import settings
 from app.database import db
-from app.notifications import log_event
+from app.messaging import deliver_otp_sms, sms_provider
 from app.timeutil import utcnow
 
 
@@ -67,15 +67,14 @@ async def request_otp(*, phone: str, name: str | None, ip: str) -> dict:
         "created_at": now,
     }
     inserted = await db.otp_challenges.insert_one(doc)
-    await log_event(
-        "otp_sent",
-        channel="stub",
-        phone=phone,
-        payload={"challenge_id": str(inserted.inserted_id), "ttl_sec": ttl},
-        status="stubbed",
-    )
-    out = {"ok": True, "expires_in_sec": ttl}
-    if expose_dev_code():
+    try:
+        await deliver_otp_sms(phone=phone, code=code, purpose="otp")
+    except Exception as exc:
+        # Drop the unused challenge so a failed send does not burn attempts.
+        await db.otp_challenges.delete_one({"_id": inserted.inserted_id})
+        raise ValueError("sms_failed") from exc
+    out = {"ok": True, "expires_in_sec": ttl, "sms_provider": sms_provider()}
+    if expose_dev_code() and sms_provider() == "stub":
         out["dev_code"] = code
     return out
 

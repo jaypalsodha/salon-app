@@ -103,9 +103,9 @@ inspiration for polish and information hierarchy, not branding to copy.
 
 ### Must be true before accepting public bookings
 
-1. **Verified customer sign-in.** Choose and integrate OTP (MSG91 is deferred)
-   or another suitable verified provider. Do not turn on unverified guest
-   sessions in production as a shortcut.
+1. **Verified customer sign-in.** MSG91 adapter is wired (`SMS_PROVIDER=msg91`)
+   but live credentials and handset go-live wait until explicitly requested.
+   Do not turn on unverified guest sessions in production as a shortcut.
 2. **Choose the payment promise.** A limited launch can use "pay at salon" if
    that is clearly shown before confirmation and in the booking details. Keep
    online payments off until Razorpay keys, webhook secret, webhook delivery,

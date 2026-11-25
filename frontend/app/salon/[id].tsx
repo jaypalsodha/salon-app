@@ -14,6 +14,7 @@ import { BOOKING_DAYS_AHEAD, istDateString, istDayParts, nextDays } from '../../
 import { dayKeyFromDate, isClosedOn, weekFrom, type DayKey } from '../../lib/hours';
 import { asWaitBadge, joinWaitPill, shortWaitLabel, WAIT_BADGE_COLORS, type WaitInfo } from '../../lib/waitBadge';
 import { useLocale } from '../../lib/i18n';
+import { directionsUrl } from '../../lib/maps';
 import { requestOtp, verifyOtp } from '../../lib/otpAuth';
 import { Banner } from '../../components/Banner';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
@@ -68,20 +69,6 @@ function visitWhen(iso: string) {
   return `${day} at ${slotClock(iso)}`;
 }
 
-function directionsUrl(salon: { name?: string; address?: string; lat?: number; lng?: number }) {
-  const lat = Number(salon.lat);
-  const lng = Number(salon.lng);
-  const place = [salon.name, salon.address].filter(Boolean).join(', ');
-  if (Number.isFinite(lat) && Number.isFinite(lng)) {
-    const label = encodeURIComponent(salon.name || 'Salon');
-    if (Platform.OS === 'ios') return `http://maps.apple.com/?daddr=${lat},${lng}&q=${label}`;
-    if (Platform.OS === 'android') return `geo:${lat},${lng}?q=${lat},${lng}(${label})`;
-    return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
-  }
-  if (place) return `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(place)}`;
-  return '';
-}
-
 export default function SalonDetail() {
   const { id } = useLocalSearchParams();
   const salonId = String(id || '');
@@ -101,6 +88,7 @@ export default function SalonDetail() {
   const [paymentsEnabled, setPaymentsEnabled] = useState(false);
   const [guestBookingEnabled, setGuestBookingEnabled] = useState(false);
   const [otpAuthEnabled, setOtpAuthEnabled] = useState(false);
+  const [googleAuthEnabled, setGoogleAuthEnabled] = useState(false);
   const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [devCodeHint, setDevCodeHint] = useState('');
@@ -150,7 +138,12 @@ export default function SalonDetail() {
       setLoading(true);
       const [salonRes, configRes] = await Promise.all([
         api(`/api/salons/${salonId}`),
-        api<{ payments_enabled: boolean; guest_booking_enabled: boolean; otp_auth_enabled?: boolean }>('/api/config'),
+        api<{
+          payments_enabled: boolean;
+          guest_booking_enabled: boolean;
+          otp_auth_enabled?: boolean;
+          google_auth_enabled?: boolean;
+        }>('/api/config'),
       ]);
       if (!active) return;
       if (!salonRes.ok || !salonRes.data) {
@@ -162,6 +155,7 @@ export default function SalonDetail() {
       setPaymentsEnabled(Boolean(configRes.ok && configRes.data?.payments_enabled));
       setGuestBookingEnabled(Boolean(configRes.ok && configRes.data?.guest_booking_enabled));
       setOtpAuthEnabled(Boolean(configRes.ok && configRes.data?.otp_auth_enabled));
+      setGoogleAuthEnabled(Boolean(configRes.ok && configRes.data?.google_auth_enabled));
       setLoading(false);
     })();
     return () => { active = false; };
@@ -250,50 +244,7 @@ export default function SalonDetail() {
     return guest.data.token;
   };
 
-  const book = async () => {
-    Keyboard.dismiss();
-    setSheetError('');
-    setBusy(true);
-    try {
-      const token = await ensureGuest();
-      if (!token) return;
-      const res = await api<any>('/api/bookings', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          salon_id: salonId,
-          service_id: selectedService.id,
-          start_at: selectedSlot.start_at,
-          customer_name: name.trim(),
-          customer_phone: phone,
-          payment_mode: paymentsEnabled ? paymentMode : 'at_salon',
-        }),
-      });
-      if (res.status === 409) {
-        setShowSheet(false);
-        setSelectedSlot(null);
-        setError(res.error);
-        await loadSlots(selectedDate);
-        return;
-      }
-      if (!res.ok || !res.data?.id) {
-        setSheetError(res.error);
-        return;
-      }
-      setShowSheet(false);
-      if (res.data.payment_url) {
-        await WebBrowser.openBrowserAsync(res.data.payment_url);
-      }
-      router.push(`/booking/${res.data.id}`);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const sendJoinOtp = async () => {
+  const sendSheetOtp = async () => {
     Keyboard.dismiss();
     setSheetError('');
     if (name.trim().length < 2) {
@@ -314,6 +265,81 @@ export default function SalonDetail() {
       setOtpSent(true);
       setDevCodeHint(res.data?.dev_code ? String(res.data.dev_code) : '');
       if (res.data?.dev_code) setOtpCode(res.data.dev_code);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const bookWithToken = async (token: string) => {
+    if (!selectedService || !selectedSlot) {
+      setSheetError('Choose a service and time');
+      return;
+    }
+    const res = await api<any>('/api/bookings', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        salon_id: salonId,
+        service_id: selectedService.id,
+        start_at: selectedSlot.start_at,
+        customer_name: name.trim(),
+        customer_phone: phone,
+        payment_mode: paymentsEnabled ? paymentMode : 'at_salon',
+      }),
+    });
+    if (res.status === 409) {
+      setShowSheet(false);
+      setSelectedSlot(null);
+      setError(res.error);
+      await loadSlots(selectedDate);
+      return;
+    }
+    if (!res.ok || !res.data?.id) {
+      setSheetError(res.error);
+      return;
+    }
+    setShowSheet(false);
+    setOtpSent(false);
+    setOtpCode('');
+    setDevCodeHint('');
+    if (res.data.payment_url) {
+      await WebBrowser.openBrowserAsync(res.data.payment_url);
+    }
+    router.push(`/booking/${res.data.id}`);
+  };
+
+  const book = async () => {
+    Keyboard.dismiss();
+    setSheetError('');
+    if (!selectedService || !selectedSlot) {
+      setSheetError('Choose a service and time');
+      return;
+    }
+    if (otpAuthEnabled && !otpSent) {
+      await sendSheetOtp();
+      return;
+    }
+    setBusy(true);
+    try {
+      if (otpAuthEnabled) {
+        if (!/^\d{4,8}$/.test(otpCode.trim())) {
+          setSheetError('Enter the SMS code');
+          return;
+        }
+        const verified = await verifyOtp(phone, otpCode.trim(), name.trim());
+        if (!verified.ok || !verified.data?.token) {
+          setSheetError(verified.error || 'Could not verify code');
+          return;
+        }
+        await bookWithToken(verified.data.token);
+        return;
+      }
+      const token = await ensureGuest();
+      if (!token) return;
+      await bookWithToken(token);
     } finally {
       setBusy(false);
     }
@@ -362,7 +388,7 @@ export default function SalonDetail() {
       return;
     }
     if (otpAuthEnabled && !otpSent) {
-      await sendJoinOtp();
+      await sendSheetOtp();
       return;
     }
     setBusy(true);
@@ -388,7 +414,6 @@ export default function SalonDetail() {
     }
   };
 
-  // allow sendJoinOtp to manage busy when called from joinQueue path above
   const openJoinSheet = () => {
     setSheetError('');
     setOtpSent(false);
@@ -397,11 +422,19 @@ export default function SalonDetail() {
     setShowJoinSheet(true);
   };
 
+  const openBookSheet = () => {
+    setSheetError('');
+    setOtpSent(false);
+    setOtpCode('');
+    setDevCodeHint('');
+    setShowSheet(true);
+  };
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
         <Stack.Screen options={{ headerShown: false, title: 'Salon' }} />
-        <ScreenHeader title="Salon" fallback="/" />
+        <ScreenHeader title="Salon" fallback="/discover" />
         <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" />
       </SafeAreaView>
     );
@@ -411,7 +444,7 @@ export default function SalonDetail() {
     return (
       <SafeAreaView style={styles.container}>
         <Stack.Screen options={{ headerShown: false, title: 'Salon' }} />
-        <ScreenHeader title="Salon" fallback="/" />
+        <ScreenHeader title="Salon" fallback="/discover" />
         <View style={{ paddingHorizontal: 20 }}>
           <Banner message={error || 'Could not load this salon'} />
         </View>
@@ -464,7 +497,7 @@ export default function SalonDetail() {
           <Image source={{ uri: salon.photo_url }} style={styles.photo} />
           <TouchableOpacity
             style={styles.back}
-            onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))}
+            onPress={() => (router.canGoBack() ? router.back() : router.replace('/discover'))}
             accessibilityRole="button"
             accessibilityLabel="Back"
           >
@@ -704,7 +737,7 @@ export default function SalonDetail() {
           <TouchableOpacity
             style={[styles.bookPill, (!(selectedService && selectedSlot) || !canBook) && styles.disabled]}
             disabled={!(selectedService && selectedSlot) || !canBook}
-            onPress={() => { setSheetError(''); setShowSheet(true); }}
+            onPress={openBookSheet}
             accessibilityRole="button"
             accessibilityState={{ disabled: !(selectedService && selectedSlot) || !canBook }}
             accessibilityLabel={
@@ -762,11 +795,13 @@ export default function SalonDetail() {
                 ))}
               </View>
               <View style={styles.promiseBox}>
-                <Text style={styles.promiseTitle}>{paymentsEnabled ? 'Choose how to pay' : 'Pay at the salon'}</Text>
+                <Text style={styles.promiseTitle}>{paymentsEnabled ? 'Choose how to pay' : t('salon.payAtSalon')}</Text>
                 <Text style={styles.payNote}>
                   {paymentsEnabled
                     ? 'Online pay holds the chair for 20 minutes. Pay at salon means you settle when you arrive.'
-                    : 'Payment is due at the salon when you arrive. No online payment is collected for this booking.'}
+                    : otpAuthEnabled
+                      ? t('salon.payNoteBookOtp')
+                      : 'Payment is due at the salon when you arrive. No online payment is collected for this booking.'}
                 </Text>
                 <Text style={styles.payNote}>
                   After booking you get a reference to show at the chair. Spalon does not send SMS or email reminders yet.
@@ -775,13 +810,13 @@ export default function SalonDetail() {
                   Cancel or reschedule any time before the visit starts. Paid cancellations go to manual refund review; refunds are not automatic.
                 </Text>
               </View>
-              {Platform.OS === 'web' ? (
+              {Platform.OS === 'web' && googleAuthEnabled && !otpAuthEnabled ? (
                 <TouchableOpacity style={styles.googleBtn} onPress={continueWithGoogle} accessibilityRole="button" accessibilityLabel="Continue with Google">
                   <Text style={styles.googleText}>Continue with Google</Text>
                 </TouchableOpacity>
               ) : null}
               <Banner message={sheetError} />
-              <Text style={styles.fieldLabel}>Your name</Text>
+              <Text style={styles.fieldLabel}>{t('salon.yourName')}</Text>
               <TextInput
                 style={styles.input}
                 placeholder="e.g. Aarav Sharma"
@@ -791,22 +826,42 @@ export default function SalonDetail() {
                 returnKeyType="next"
                 blurOnSubmit={false}
                 onSubmitEditing={() => phoneRef.current?.focus()}
-                accessibilityLabel="Your name"
+                accessibilityLabel={t('salon.yourName')}
               />
-              <Text style={styles.fieldLabel}>Phone number</Text>
+              <Text style={styles.fieldLabel}>{t('salon.phone')}</Text>
               <TextInput
                 ref={phoneRef}
                 style={styles.input}
                 placeholder="10-digit mobile number"
                 placeholderTextColor="#8A837A"
                 value={phone}
-                onChangeText={setPhone}
+                onChangeText={(value) => { setPhone(value); setOtpSent(false); setDevCodeHint(''); }}
                 keyboardType="number-pad"
                 inputMode="numeric"
                 maxLength={10}
                 inputAccessoryViewID={Platform.OS === 'ios' ? phoneAccessoryId : undefined}
-                accessibilityLabel="Phone number"
+                accessibilityLabel={t('salon.phone')}
               />
+              {otpAuthEnabled && otpSent ? (
+                <>
+                  <Text style={styles.fieldLabel}>{t('salon.smsCode')}</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="6-digit code"
+                    placeholderTextColor="#8A837A"
+                    value={otpCode}
+                    onChangeText={setOtpCode}
+                    keyboardType="number-pad"
+                    inputMode="numeric"
+                    maxLength={8}
+                    accessibilityLabel={t('salon.smsCode')}
+                  />
+                  {devCodeHint ? <Text style={styles.devHint}>{t('salon.localCode', { code: devCodeHint })}</Text> : null}
+                  <TouchableOpacity onPress={sendSheetOtp} disabled={busy} accessibilityRole="button" accessibilityLabel={t('salon.resend')}>
+                    <Text style={styles.link}>{t('salon.resend')}</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
               {paymentsEnabled ? (
                 <View style={styles.payRow}>
                   {(['at_salon', 'online'] as const).map((mode) => (
@@ -828,9 +883,17 @@ export default function SalonDetail() {
                 disabled={busy}
                 onPress={book}
                 accessibilityRole="button"
-                accessibilityLabel="Confirm booking"
+                accessibilityLabel={otpAuthEnabled && !otpSent ? t('salon.sendCode') : t('salon.verifyBook')}
               >
-                <Text style={styles.btnText}>{busy ? 'Booking…' : 'Confirm booking'}</Text>
+                <Text style={styles.btnText}>
+                  {busy
+                    ? (otpAuthEnabled && !otpSent ? t('salon.sending') : t('salon.booking'))
+                    : otpAuthEnabled && !otpSent
+                      ? t('salon.sendCode')
+                      : otpAuthEnabled
+                        ? t('salon.verifyBook')
+                        : 'Confirm booking'}
+                </Text>
               </TouchableOpacity>
             </ScrollView>
           </View>
@@ -929,7 +992,7 @@ export default function SalonDetail() {
                     accessibilityLabel={t('salon.smsCode')}
                   />
                   {devCodeHint ? <Text style={styles.devHint}>{t('salon.localCode', { code: devCodeHint })}</Text> : null}
-                  <TouchableOpacity onPress={sendJoinOtp} disabled={busy} accessibilityRole="button" accessibilityLabel={t('salon.resend')}>
+                  <TouchableOpacity onPress={sendSheetOtp} disabled={busy} accessibilityRole="button" accessibilityLabel={t('salon.resend')}>
                     <Text style={styles.link}>{t('salon.resend')}</Text>
                   </TouchableOpacity>
                 </>

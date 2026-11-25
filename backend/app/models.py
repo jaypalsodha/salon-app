@@ -145,11 +145,23 @@ class SalonCreate(BaseModel):
     photo_url: Optional[str] = None
     hours: Optional[List[DayHours]] = None
     services: List[SalonService] = Field(min_length=1)
+    # Live queue timing — omit to leave existing salon values unchanged on update.
+    grace_no_show_min: Optional[int] = Field(default=None, ge=1, le=120)
+    leave_ahead_min: Optional[int] = Field(default=None, ge=5, le=120)
+    default_service_id: Optional[str] = Field(default=None, max_length=80)
 
     @field_validator("open_time", "close_time")
     @classmethod
     def hhmm(cls, value):
         return validate_hhmm(value)
+
+    @field_validator("default_service_id")
+    @classmethod
+    def clean_default_service(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        value = value.strip()
+        return value or None
 
     @model_validator(mode="after")
     def close_after_open(self):
@@ -164,6 +176,8 @@ class SalonCreate(BaseModel):
         ids = [service.id for service in self.services]
         if len(ids) != len(set(ids)):
             raise ValueError("Service ids must be unique")
+        if self.default_service_id and self.default_service_id not in ids:
+            raise ValueError("Default service must be one of your prices")
         return self
 
 
@@ -387,6 +401,54 @@ class QueueWalkInCreate(BaseModel):
         if value is None or value == "":
             return None
         return validate_phone(value)
+
+
+class QueueCollectBody(BaseModel):
+    """Optional final amount when guest added services beyond the booked item."""
+    amount_inr: Optional[int] = Field(default=None, ge=0, le=100000)
+
+
+class QueueStartBody(BaseModel):
+    """Chair number for multi-chair salons (1..chairs). Optional when salon has 1 chair."""
+    chair_no: Optional[int] = Field(default=None, ge=1, le=20)
+    staff_id: Optional[str] = Field(default=None, max_length=40)
+
+
+class OwnerChangePassword(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def new_password_length(cls, value: str) -> str:
+        if len(value) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return value
+
+
+class OwnerForgotPassword(BaseModel):
+    email: EmailStr
+
+
+class OwnerResetPassword(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=4, max_length=12)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("code")
+    @classmethod
+    def clean_reset_code(cls, value: str) -> str:
+        digits = "".join(ch for ch in value.strip() if ch.isdigit())
+        if len(digits) < 4:
+            raise ValueError("Enter the code from your email")
+        return digits
+
+    @field_validator("new_password")
+    @classmethod
+    def reset_password_length(cls, value: str) -> str:
+        if len(value) < 8:
+            raise ValueError("Password must be at least 8 characters")
+        return value
 
 
 class LiveStatusUpdate(BaseModel):

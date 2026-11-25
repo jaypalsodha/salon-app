@@ -21,14 +21,18 @@ const DURATIONS = ['20', '30', '60', '90'];
 type ServiceDraft = { id: string; name: string; category: string; price: string; duration: string };
 type StaffLeave = { id: string; start_date: string; end_date: string };
 type PersonDraft = { id: string; name: string; leaves: StaffLeave[] };
-type SettingsTab = 'salon' | 'hours' | 'prices' | 'team';
+type SettingsTab = 'salon' | 'hours' | 'prices' | 'team' | 'queue';
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'salon', label: 'Salon' },
   { id: 'hours', label: 'Hours' },
   { id: 'prices', label: 'Prices' },
   { id: 'team', label: 'Team' },
+  { id: 'queue', label: 'Queue' },
 ];
+
+const GRACE_OPTIONS = [5, 10, 15, 20, 30];
+const LEAVE_AHEAD_OPTIONS = [10, 15, 20, 30];
 
 function personId() {
   return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -69,7 +73,7 @@ export default function SalonEditor() {
   const [tagline, setTagline] = useState('');
   const [address, setAddress] = useState('');
   const [area, setArea] = useState('');
-  const [chairs, setChairs] = useState('3');
+  const [chairs, setChairs] = useState('5');
   const [week, setWeek] = useState<DayHours[]>(weekFrom());
   const [sameHours, setSameHours] = useState(true);
   const [coords, setCoords] = useState({ lat: 23.185, lng: 72.618 });
@@ -85,6 +89,9 @@ export default function SalonEditor() {
   const [hasSalon, setHasSalon] = useState(false);
   const [reviewStatus, setReviewStatus] = useState('');
   const [reviewNote, setReviewNote] = useState('');
+  const [graceMin, setGraceMin] = useState(10);
+  const [leaveAheadMin, setLeaveAheadMin] = useState(20);
+  const [defaultServiceId, setDefaultServiceId] = useState('');
   useScreenHeader({ headerShown: false, title: 'Salon settings', headerTitle: 'Salon settings' });
   const goBack = () => {
     if (router.canGoBack()) router.back();
@@ -172,6 +179,17 @@ export default function SalonEditor() {
           }))
         : [];
       setPeople(team);
+      const serviceIds = drafts.map((service: ServiceDraft) => service.id).filter(Boolean);
+      const savedDefault = String(salon.default_service_id || '');
+      setDefaultServiceId(
+        savedDefault && serviceIds.includes(savedDefault)
+          ? savedDefault
+          : (serviceIds[0] || ''),
+      );
+      const grace = Number(salon.grace_no_show_min);
+      setGraceMin(Number.isFinite(grace) && grace >= 1 ? grace : 10);
+      const leave = Number(salon.leave_ahead_min);
+      setLeaveAheadMin(Number.isFinite(leave) && leave >= 5 ? leave : 20);
     }
     setLoading(false);
   }, [router]);
@@ -369,6 +387,24 @@ export default function SalonEditor() {
         return;
       }
     }
+    if (!Number.isInteger(graceMin) || graceMin < 1 || graceMin > 120) {
+      setError('Grace must be between 1 and 120 minutes');
+      return;
+    }
+    if (!Number.isInteger(leaveAheadMin) || leaveAheadMin < 5 || leaveAheadMin > 120) {
+      setError('Leave-now must be between 5 and 120 minutes');
+      return;
+    }
+    const mappedServices = ready.map((service, index) => ({
+      id: service.id || `${service.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'service'}-${index + 1}`,
+      name: service.name.trim(),
+      category: service.category,
+      price_inr: Number(service.price),
+      duration_min: Number(service.duration),
+    }));
+    const defaultId = mappedServices.some((service) => service.id === defaultServiceId)
+      ? defaultServiceId
+      : mappedServices[0]?.id;
     let team = people.map((person) => ({ ...person, name: person.name.trim() }));
     const pending = personDraft.trim().replace(/\s+/g, ' ');
     if (pending) {
@@ -407,13 +443,10 @@ export default function SalonEditor() {
         close_time: week.find((day) => !day.closed)?.close_time || '20:00',
         hours: week,
         photo_url: photoUrl || null,
-        services: ready.map((service, index) => ({
-          id: service.id || `${service.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'service'}-${index + 1}`,
-          name: service.name.trim(),
-          category: service.category,
-          price_inr: Number(service.price),
-          duration_min: Number(service.duration),
-        })),
+        services: mappedServices,
+        grace_no_show_min: graceMin,
+        leave_ahead_min: leaveAheadMin,
+        default_service_id: defaultId || null,
       }),
     });
     if (!res.ok) {
@@ -492,13 +525,19 @@ export default function SalonEditor() {
     );
   }
 
+  const namedServices = services.filter((service) => service.name.trim());
+  const queueDefaultId = namedServices.some((service) => (service.id || '') === defaultServiceId)
+    ? defaultServiceId
+    : (namedServices[0]?.id || '');
   const tabHint = tab === 'salon'
     ? 'Name, place, chairs, and photo'
     : tab === 'hours'
       ? hoursHint
       : tab === 'prices'
         ? (serviceCount ? `${serviceCount} ${serviceCount === 1 ? 'price' : 'prices'}` : 'Add at least one service')
-        : (people.length ? `${people.length} ${people.length === 1 ? 'stylist' : 'stylists'}${leaveCount ? ` · ${leaveCount} leave` : ''}` : 'Optional · working alone is fine');
+        : tab === 'queue'
+          ? `Grace ${graceMin} min · Leave ${leaveAheadMin} min`
+          : (people.length ? `${people.length} ${people.length === 1 ? 'stylist' : 'stylists'}${leaveCount ? ` · ${leaveCount} leave` : ''}` : 'Optional · working alone is fine');
 
   return (
     <SafeAreaView style={styles.container}>
@@ -522,7 +561,9 @@ export default function SalonEditor() {
                   ? pricesHint === 'Add' ? '' : pricesHint
                   : item.id === 'team'
                     ? (people.length ? teamHint : '')
-                    : '';
+                    : item.id === 'queue'
+                      ? String(graceMin)
+                      : '';
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -563,6 +604,24 @@ export default function SalonEditor() {
                 <Text style={styles.pinText}>Use my current location</Text>
               </TouchableOpacity>
               <Text style={styles.field}>Chairs (how many at once)</Text>
+              <Text style={styles.hint}>Most salons use 1–5. Use + if you need more (up to 20).</Text>
+              <View style={styles.chairChips}>
+                {[1, 2, 3, 4, 5].map((n) => {
+                  const on = chairCount === n;
+                  return (
+                    <TouchableOpacity
+                      key={n}
+                      style={[styles.chairChip, on && styles.chairChipOn]}
+                      onPress={() => setChairs(String(n))}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={`${n} chairs`}
+                    >
+                      <Text style={[styles.chairChipText, on && styles.chairChipTextOn]}>{n}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
               <View style={styles.stepper}>
                 <TouchableOpacity style={styles.step} onPress={() => setChairs(String(Math.max(1, chairCount - 1)))} accessibilityRole="button" accessibilityLabel="Fewer chairs">
                   <Text style={styles.stepMark}>−</Text>
@@ -830,6 +889,103 @@ export default function SalonEditor() {
               )}
             </View>
           ) : null}
+
+          {tab === 'queue' ? (
+            <View style={styles.panel}>
+              <Text style={styles.soloTitle}>Live queue timing</Text>
+              <Text style={styles.hint}>
+                Controls how long guests can wait after their turn, when the app says “leave now,” and which service walk-ins start with.
+              </Text>
+
+              <Text style={styles.field}>Grace after turn is ready</Text>
+              <Text style={styles.hint}>
+                If the next guest has not started within this time, Today marks them Didn’t come.
+              </Text>
+              <View style={styles.chairChips}>
+                {GRACE_OPTIONS.map((mins) => {
+                  const on = graceMin === mins;
+                  return (
+                    <TouchableOpacity
+                      key={`grace-${mins}`}
+                      style={[styles.chairChip, on && styles.chairChipOn]}
+                      onPress={() => setGraceMin(mins)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={`Grace ${mins} minutes`}
+                    >
+                      <Text style={[styles.chairChipText, on && styles.chairChipTextOn]}>{mins} min</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.field}>Leave-now lead time</Text>
+              <Text style={styles.hint}>
+                When the next guest’s wait is within this many minutes, tracking shows Head out soon.
+              </Text>
+              <View style={styles.chairChips}>
+                {LEAVE_AHEAD_OPTIONS.map((mins) => {
+                  const on = leaveAheadMin === mins;
+                  return (
+                    <TouchableOpacity
+                      key={`leave-${mins}`}
+                      style={[styles.chairChip, on && styles.chairChipOn]}
+                      onPress={() => setLeaveAheadMin(mins)}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: on }}
+                      accessibilityLabel={`Leave now ${mins} minutes ahead`}
+                    >
+                      <Text style={[styles.chairChipText, on && styles.chairChipTextOn]}>{mins} min</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <Text style={styles.field}>Default walk-in service</Text>
+              <Text style={styles.hint}>
+                Prefills Walk-in on Today. You can still pick another service each time.
+              </Text>
+              {namedServices.length ? (
+                <View style={styles.servicePickList}>
+                  {namedServices.map((service, index) => {
+                    const id = service.id || `draft-${index}`;
+                    const selected = Boolean(service.id) && service.id === queueDefaultId;
+                    return (
+                      <TouchableOpacity
+                        key={id}
+                        style={[styles.servicePick, selected && styles.servicePickOn]}
+                        onPress={() => {
+                          if (service.id) {
+                            setDefaultServiceId(service.id);
+                            setError('');
+                            return;
+                          }
+                          setError('Save prices once so this service gets an id, then choose it here');
+                        }}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        accessibilityLabel={`Default service ${service.name.trim()}`}
+                      >
+                        <Ionicons
+                          name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                          size={18}
+                          color={selected ? '#1E2C26' : '#777168'}
+                        />
+                        <View style={styles.servicePickCopy}>
+                          <Text style={styles.servicePickName}>{service.name.trim()}</Text>
+                          <Text style={styles.servicePickMeta}>
+                            {service.category} · ₹{service.price || '—'} · {service.duration || '—'} min
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              ) : (
+                <Text style={styles.hint}>Add a service under Prices first.</Text>
+              )}
+            </View>
+          ) : null}
         </ScrollView>
 
         <View style={styles.saveFooter}>
@@ -854,10 +1010,27 @@ const styles = StyleSheet.create({
   tabBar: { flexDirection: 'row', gap: 6, backgroundColor: '#EBE3D6', borderRadius: 16, padding: 4 },
   tab: { flex: 1, minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   tabOn: { backgroundColor: '#1E2C26' },
-  tabText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  tabText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
   tabTextOn: { color: '#F7F1E8' },
   tabBadge: { marginTop: 1, color: '#746E65', fontFamily: font.medium, fontSize: 10 },
   tabBadgeOn: { color: '#D5E6D8' },
+  servicePickList: { gap: 8 },
+  servicePick: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 52,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    backgroundColor: '#F7F4EE',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  servicePickOn: { backgroundColor: '#D5E6D8', borderColor: '#B8CFBA' },
+  servicePickCopy: { flex: 1, minWidth: 0 },
+  servicePickName: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  servicePickMeta: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 2 },
   field: { fontFamily: font.bold, color: '#1E2C26', marginBottom: 8, marginTop: 8, fontSize: 15 },
   hint: { color: '#5E5952', fontFamily: font.regular, lineHeight: 20, marginBottom: 10 },
   soloBox: { backgroundColor: '#F7F4EE', borderRadius: 14, padding: 12, marginBottom: 10 },
@@ -866,6 +1039,21 @@ const styles = StyleSheet.create({
   reviewNoteTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 5 },
   pin: { minHeight: 52, borderRadius: 16, borderWidth: 1, borderColor: '#E8E0D3', backgroundColor: '#F7F4EE', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginBottom: 14 },
   pinText: { color: '#1E2C26', fontFamily: font.semibold },
+  chairChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  chairChip: {
+    minWidth: 48,
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chairChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  chairChipText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
+  chairChipTextOn: { color: '#F7F1E8' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 8 },
   step: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#EBE3D6', alignItems: 'center', justifyContent: 'center' },
   stepMark: { fontSize: 22, color: '#1E2C26', fontFamily: font.medium },

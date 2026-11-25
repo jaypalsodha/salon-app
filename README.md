@@ -128,3 +128,11 @@ the health/ready checks; complete iOS and Android store configuration
 build profiles, and store assets); confirm every salon listing is accurate and
 approved; and test booking, cancellation, payments, and accessibility on real
 devices.
+
+Launch helpers (SMS/MSG91 stays last until you ask):
+
+- `PRODUCTION_OPS.md` — production env, hosting sketch, monitoring, backups
+- `backend/.env.production.example` — closed auth defaults for production
+- `docs/E2E_SMOKE.md` + `scripts/smoke_api.py` — API smoke + manual checklists
+- `docs/STORE_EAS.md` + `frontend/eas.json` — store / EAS prep
+  (`app.spalon.strandlive` bundle/package placeholders)

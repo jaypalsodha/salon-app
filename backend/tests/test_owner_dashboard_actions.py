@@ -72,6 +72,13 @@ class FakeCollection:
             document[key] = document.get(key, 0) + amount
         return SimpleNamespace(matched_count=1)
 
+    async def delete_one(self, query):
+        for index, document in enumerate(self.documents):
+            if self.matches(document, query):
+                self.documents.pop(index)
+                return SimpleNamespace(matched_count=1)
+        return SimpleNamespace(matched_count=0)
+
 
 def booking(salon_id, *, status="confirmed", payment_status="due", start_at=None, **extra):
     return {
@@ -91,11 +98,12 @@ class OwnerDashboardActionTests(unittest.IsolatedAsyncioTestCase):
         self.salon_id = str(ObjectId())
         self.owner = {"salon_id": self.salon_id}
 
-    def database(self, bookings=(), salons=(), users=()):
+    def database(self, bookings=(), salons=(), users=(), queue_entries=()):
         return SimpleNamespace(
             bookings=FakeCollection(bookings),
             salons=FakeCollection(salons),
             users=FakeCollection(users),
+            queue_entries=FakeCollection(queue_entries),
         )
 
     async def test_finish_and_no_show_update_only_started_confirmed_visits(self):
@@ -193,6 +201,153 @@ class OwnerDashboardActionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["start_at"], new_start.strftime("%Y-%m-%dT%H:%M:%SZ"))
         reserve.assert_awaited_once_with(self.salon_id, [new_start], 2)
         release.assert_awaited_once_with(self.salon_id, [old_start])
+
+    async def test_cancel_waiting_booked_guest_drops_queue_entry(self):
+        start = utcnow() + timedelta(hours=1)
+        visit = booking(self.salon_id, start_at=start, source="booking", payment_status="not_required")
+        salon = {"_id": ObjectId(self.salon_id), "is_active": True, "chairs": 1, "staff": []}
+        entry = {
+            "_id": ObjectId(),
+            "booking_id": str(visit["_id"]),
+            "status": "waiting",
+            "source": "appointment",
+            "salon_id": self.salon_id,
+        }
+        db = self.database([visit], [salon], queue_entries=[entry])
+        released = AsyncMock()
+        refresh = AsyncMock()
+
+        with (
+            patch.object(owner, "db", db),
+            patch.object(owner, "release_blocks", released),
+            patch("app.queue_service.refresh_wait_cache", refresh),
+        ):
+            await owner.cancel_owner_booking(str(visit["_id"]), self.owner)
+
+        self.assertEqual(visit["status"], "cancelled")
+        self.assertEqual(entry["status"], "cancelled")
+        self.assertIsNotNone(entry.get("finished_at"))
+        released.assert_awaited_once_with(self.salon_id, visit["slot_starts"])
+        refresh.assert_awaited_once()
+
+    async def test_cancel_overdue_waiting_booked_guest_is_allowed(self):
+        start = utcnow() - timedelta(minutes=20)
+        visit = booking(self.salon_id, start_at=start, source="booking", payment_status="not_required")
+        salon = {"_id": ObjectId(self.salon_id), "is_active": True, "chairs": 1, "staff": []}
+        entry = {
+            "_id": ObjectId(),
+            "booking_id": str(visit["_id"]),
+            "status": "waiting",
+            "source": "appointment",
+            "salon_id": self.salon_id,
+        }
+        db = self.database([visit], [salon], queue_entries=[entry])
+        released = AsyncMock()
+        refresh = AsyncMock()
+
+        with (
+            patch.object(owner, "db", db),
+            patch.object(owner, "release_blocks", released),
+            patch("app.queue_service.refresh_wait_cache", refresh),
+        ):
+            await owner.cancel_owner_booking(str(visit["_id"]), self.owner)
+
+        self.assertEqual(visit["status"], "cancelled")
+        self.assertEqual(entry["status"], "cancelled")
+
+    async def test_cancel_in_chair_booked_guest_is_blocked(self):
+        start = utcnow() - timedelta(minutes=10)
+        visit = booking(self.salon_id, start_at=start, source="booking", payment_status="not_required")
+        entry = {
+            "_id": ObjectId(),
+            "booking_id": str(visit["_id"]),
+            "status": "in_service",
+            "source": "appointment",
+            "salon_id": self.salon_id,
+        }
+        db = self.database([visit], queue_entries=[entry])
+
+        with patch.object(owner, "db", db):
+            with self.assertRaises(HTTPException) as raised:
+                await owner.cancel_owner_booking(str(visit["_id"]), self.owner)
+
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertEqual(visit["status"], "confirmed")
+        self.assertEqual(entry["status"], "in_service")
+
+    async def test_reschedule_waiting_updates_reserved_start(self):
+        old_start = utcnow() + timedelta(hours=2)
+        new_start = old_start + timedelta(minutes=30)
+        visit = booking(self.salon_id, start_at=old_start, source="booking", payment_status="not_required")
+        salon = {"_id": ObjectId(self.salon_id), "is_active": True, "chairs": 2, "staff": []}
+        entry = {
+            "_id": ObjectId(),
+            "booking_id": str(visit["_id"]),
+            "status": "waiting",
+            "source": "appointment",
+            "salon_id": self.salon_id,
+            "reserved_start_at": old_start,
+            "estimated_start_at": old_start,
+        }
+        db = self.database([visit], [salon], queue_entries=[entry])
+        reserve = AsyncMock()
+        release = AsyncMock()
+        refresh = AsyncMock()
+
+        with (
+            patch.object(owner, "db", db),
+            patch.object(owner, "assert_bookable"),
+            patch.object(owner, "reserve_blocks", reserve),
+            patch.object(owner, "release_blocks", release),
+            patch("app.queue_service.refresh_wait_cache", refresh),
+        ):
+            await owner.reschedule_owner_booking(
+                str(visit["_id"]),
+                RescheduleCreate(start_at=new_start),
+                self.owner,
+            )
+
+        self.assertEqual(visit["start_at"], new_start)
+        self.assertEqual(entry["status"], "waiting")
+        self.assertEqual(entry["reserved_start_at"], new_start)
+        self.assertEqual(entry["estimated_start_at"], new_start)
+        self.assertIsNone(entry.get("turn_ready_at"))
+        refresh.assert_awaited_once()
+
+    async def test_reschedule_off_today_drops_waiting_queue_entry(self):
+        old_start = utcnow() + timedelta(hours=1)
+        new_start = old_start + timedelta(days=1)
+        visit = booking(self.salon_id, start_at=old_start, source="booking", payment_status="not_required")
+        salon = {"_id": ObjectId(self.salon_id), "is_active": True, "chairs": 2, "staff": []}
+        entry = {
+            "_id": ObjectId(),
+            "booking_id": str(visit["_id"]),
+            "status": "waiting",
+            "source": "appointment",
+            "salon_id": self.salon_id,
+            "reserved_start_at": old_start,
+        }
+        db = self.database([visit], [salon], queue_entries=[entry])
+        reserve = AsyncMock()
+        release = AsyncMock()
+        refresh = AsyncMock()
+
+        with (
+            patch.object(owner, "db", db),
+            patch.object(owner, "assert_bookable"),
+            patch.object(owner, "reserve_blocks", reserve),
+            patch.object(owner, "release_blocks", release),
+            patch("app.queue_service.refresh_wait_cache", refresh),
+        ):
+            await owner.reschedule_owner_booking(
+                str(visit["_id"]),
+                RescheduleCreate(start_at=new_start),
+                self.owner,
+            )
+
+        self.assertEqual(visit["start_at"], new_start)
+        self.assertEqual(entry["status"], "cancelled")
+        refresh.assert_awaited_once()
 
     async def test_walk_in_creates_a_snapshot_with_optional_stylist(self):
         start = utcnow() + timedelta(hours=1)

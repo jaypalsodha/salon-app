@@ -54,6 +54,8 @@ async def ensure_indexes():
     await db.notification_log.create_index([("event", 1), ("queue_entry_id", 1)])
     await db.otp_challenges.create_index([("phone", 1), ("created_at", -1)])
     await db.otp_challenges.create_index("expires_at")
+    await db.owner_password_resets.create_index([("email", 1), ("created_at", -1)])
+    await db.owner_password_resets.create_index("expires_at")
 
 
 async def seed_development_admin():
