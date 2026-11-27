@@ -165,6 +165,7 @@ export default function OwnerDeskToday() {
   const [newPassword, setNewPassword] = useState('');
   const [changeEntry, setChangeEntry] = useState<QueueEntry | null>(null);
   const [cancelEntry, setCancelEntry] = useState<QueueEntry | null>(null);
+  const [moreEntry, setMoreEntry] = useState<QueueEntry | null>(null);
   const [slotDate, setSlotDate] = useState(nextDays()[0].date);
   const [slots, setSlots] = useState<{ start_at: string; state?: string }[]>([]);
   const [pickedSlot, setPickedSlot] = useState<{ start_at: string } | null>(null);
@@ -503,8 +504,46 @@ export default function OwnerDeskToday() {
     && Boolean(entry.booking_id)
   );
 
+  type MoreAction = 'call' | 'no_show' | 'change_time' | 'cancel_visit';
+
+  const moreActionsFor = (entry: QueueEntry): MoreAction[] => {
+    const actions: MoreAction[] = [];
+    if (dialablePhone(entry.customer_phone)) actions.push('call');
+    if (entry.status === 'waiting') actions.push('no_show');
+    if (isBookedWaiting(entry)) {
+      actions.push('change_time');
+      actions.push('cancel_visit');
+    }
+    return actions;
+  };
+
+  const closeMoreSheet = () => setMoreEntry(null);
+
+  const runMoreAction = (action: MoreAction) => {
+    const entry = moreEntry;
+    if (!entry) return;
+    closeMoreSheet();
+    if (action === 'call') {
+      const phone = dialablePhone(entry.customer_phone);
+      if (phone) void Linking.openURL(`tel:${phone}`);
+      return;
+    }
+    if (action === 'no_show') {
+      void act(`/api/owner/queue/${entry.id}/no-show`, 'Marked didn’t come', entry.id);
+      return;
+    }
+    if (action === 'change_time') {
+      openChangeTime(entry);
+      return;
+    }
+    if (action === 'cancel_visit') {
+      openCancelVisit(entry);
+    }
+  };
+
   const openChangeTime = (entry: QueueEntry) => {
     setCancelEntry(null);
+    setMoreEntry(null);
     setPickedSlot(null);
     setSlotDate(nextDays()[0].date);
     setSlots([]);
@@ -513,6 +552,7 @@ export default function OwnerDeskToday() {
 
   const openCancelVisit = (entry: QueueEntry) => {
     setChangeEntry(null);
+    setMoreEntry(null);
     setCancelEntry(entry);
   };
 
@@ -867,58 +907,20 @@ export default function OwnerDeskToday() {
                       <Text style={styles.doneBtnText}>{busyId === entry.id ? '…' : primaryLabel}</Text>
                     </TouchableOpacity>
                   ) : null}
-                  {dialablePhone(entry.customer_phone) ? (
+                  {moreActionsFor(entry).length ? (
                     <TouchableOpacity
-                      style={styles.callBtn}
-                      onPress={() => {
-                        const phone = dialablePhone(entry.customer_phone);
-                        if (phone) void Linking.openURL(`tel:${phone}`);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={t('owner.call')}
-                    >
-                      <Ionicons name="call-outline" size={16} color="#1E2C26" />
-                      <Text style={styles.callBtnText}>{t('owner.call')}</Text>
-                    </TouchableOpacity>
-                  ) : null}
-                  {entry.status === 'waiting' ? (
-                    <TouchableOpacity
-                      style={styles.ghostBtn}
-                      onPress={() => act(`/api/owner/queue/${entry.id}/no-show`, 'Marked didn’t come', entry.id)}
+                      style={styles.moreBtn}
+                      onPress={() => setMoreEntry(entry)}
                       disabled={Boolean(busyId)}
                       accessibilityRole="button"
-                      accessibilityLabel={t('owner.didntCome')}
+                      accessibilityLabel={t('owner.moreA11y', { name: entry.customer_name })}
                     >
-                      <Ionicons name="close-circle-outline" size={16} color="#9C4034" />
-                      <Text style={styles.ghostBtnText}>{t('owner.didntCome')}</Text>
+                      <Ionicons name="ellipsis-horizontal" size={20} color="#1E2C26" />
+                      <Text style={styles.moreBtnText}>{t('owner.more')}</Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
               )}
-              {isBookedWaiting(entry) ? (
-                <View style={styles.bookedActions}>
-                  <TouchableOpacity
-                    style={styles.secondaryBtn}
-                    onPress={() => openChangeTime(entry)}
-                    disabled={Boolean(busyId)}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('owner.changeTime')}
-                  >
-                    <Ionicons name="time-outline" size={16} color="#1E2C26" />
-                    <Text style={styles.secondaryBtnText}>{t('owner.changeTime')}</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={styles.cancelVisitBtn}
-                    onPress={() => openCancelVisit(entry)}
-                    disabled={Boolean(busyId)}
-                    accessibilityRole="button"
-                    accessibilityLabel={t('owner.cancelVisit')}
-                  >
-                    <Ionicons name="trash-outline" size={16} color="#9C4034" />
-                    <Text style={styles.cancelVisitBtnText}>{t('owner.cancelVisit')}</Text>
-                  </TouchableOpacity>
-                </View>
-              ) : null}
             </View>
           );
         })}
@@ -1530,6 +1532,103 @@ export default function OwnerDeskToday() {
       </Modal>
 
       <Modal
+        visible={Boolean(moreEntry)}
+        transparent
+        animationType="slide"
+        onRequestClose={closeMoreSheet}
+      >
+        <View style={styles.sheetBg}>
+          <Pressable
+            style={styles.sheetBackdrop}
+            onPress={closeMoreSheet}
+            accessibilityRole="button"
+            accessibilityLabel={t('owner.cancel')}
+          />
+          <View style={[styles.sheet, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
+            <View style={styles.sheetHead}>
+              <View style={{ flex: 1, minWidth: 0 }}>
+                <Text style={styles.sheetTitle} numberOfLines={1}>
+                  {moreEntry ? moreEntry.customer_name : t('owner.more')}
+                </Text>
+                {moreEntry?.reference ? (
+                  <Text style={styles.sheetHint}>{t('owner.ref', { ref: moreEntry.reference })}</Text>
+                ) : (
+                  <Text style={styles.sheetHint}>{t('owner.moreHint')}</Text>
+                )}
+              </View>
+              <TouchableOpacity
+                style={styles.sheetX}
+                onPress={closeMoreSheet}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.cancel')}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={22} color="#1E2C26" />
+              </TouchableOpacity>
+            </View>
+            <View style={styles.moreList}>
+              {(moreEntry ? moreActionsFor(moreEntry) : []).map((action) => {
+                const meta = {
+                  call: {
+                    label: t('owner.call'),
+                    icon: 'call-outline' as const,
+                    tone: 'default' as const,
+                  },
+                  no_show: {
+                    label: t('owner.didntCome'),
+                    icon: 'close-circle-outline' as const,
+                    tone: 'danger' as const,
+                  },
+                  change_time: {
+                    label: t('owner.changeTime'),
+                    icon: 'time-outline' as const,
+                    tone: 'default' as const,
+                  },
+                  cancel_visit: {
+                    label: t('owner.cancelVisit'),
+                    icon: 'trash-outline' as const,
+                    tone: 'danger' as const,
+                  },
+                }[action];
+                return (
+                  <TouchableOpacity
+                    key={action}
+                    style={[styles.moreRow, meta.tone === 'danger' && styles.moreRowDanger]}
+                    onPress={() => runMoreAction(action)}
+                    disabled={Boolean(busyId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={meta.label}
+                  >
+                    <View style={[styles.moreRowIcon, meta.tone === 'danger' && styles.moreRowIconDanger]}>
+                      <Ionicons
+                        name={meta.icon}
+                        size={18}
+                        color={meta.tone === 'danger' ? '#9C4034' : '#1E2C26'}
+                      />
+                    </View>
+                    <Text style={[styles.moreRowText, meta.tone === 'danger' && styles.moreRowTextDanger]}>
+                      {meta.label}
+                    </Text>
+                    <Ionicons name="chevron-forward" size={18} color="#8A837A" />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+            <View style={styles.formActions}>
+              <TouchableOpacity
+                style={styles.sheetCancelBtn}
+                onPress={closeMoreSheet}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.cancel')}
+              >
+                <Text style={styles.sheetCancelBtnText}>{t('owner.cancel')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
+
+      <Modal
         visible={Boolean(cancelEntry)}
         transparent
         animationType="fade"
@@ -1865,6 +1964,44 @@ const styles = StyleSheet.create({
   },
   disabled: { opacity: 0.45 },
   cardActions: { flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'stretch' },
+  moreBtn: {
+    minWidth: 72,
+    minHeight: 46,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 4,
+  },
+  moreBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  moreList: { gap: 8, marginTop: 4 },
+  moreRow: {
+    minHeight: 54,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    backgroundColor: '#FFFEFB',
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  moreRowDanger: { backgroundColor: '#F9F4F3', borderColor: '#E6D4D0' },
+  moreRowIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: '#EBE3D6',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moreRowIconDanger: { backgroundColor: '#F0E0DC' },
+  moreRowText: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },
+  moreRowTextDanger: { color: '#9C4034' },
   primaryBtn: {
     flex: 1,
     minHeight: 46,
