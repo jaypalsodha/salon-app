@@ -734,7 +734,9 @@ export default function OwnerDeskToday() {
             : entry.status === 'waiting'
               ? t('owner.waiting')
               : entry.status === 'in_service'
-                ? t('owner.inChair')
+                ? (chairCount > 1 && entry.chair_no
+                  ? t('owner.chairInService', { n: entry.chair_no })
+                  : t('owner.inChair'))
                 : entry.status;
           const waitingLabel = isNext
             ? `${t('owner.nextUp')} · ${t('owner.waiting')}`
@@ -802,7 +804,7 @@ export default function OwnerDeskToday() {
               </Text>
               {entry.prompt_done ? (
                 <View style={styles.promptBox}>
-                  <Text style={styles.promptText}>Is this customer done?</Text>
+                  <Text style={styles.promptText}>{t('owner.promptDone')}</Text>
                   <View style={styles.promptActions}>
                     <TouchableOpacity
                       style={styles.secondaryBtn}
@@ -824,6 +826,17 @@ export default function OwnerDeskToday() {
                       <Ionicons name="checkmark-circle" size={20} color="#1E2C26" />
                       <Text style={styles.doneBtnText}>{busyId === entry.id ? '…' : t('owner.done')}</Text>
                     </TouchableOpacity>
+                    {moreActionsFor(entry).length ? (
+                      <TouchableOpacity
+                        style={styles.moreBtnIcon}
+                        onPress={() => setMoreEntry(entry)}
+                        disabled={Boolean(busyId)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('owner.moreA11y', { name: entry.customer_name })}
+                      >
+                        <Ionicons name="ellipsis-horizontal" size={20} color="#1E2C26" />
+                      </TouchableOpacity>
+                    ) : null}
                   </View>
                 </View>
               ) : (
@@ -885,11 +898,11 @@ export default function OwnerDeskToday() {
                   onPress={() => openCollect(entry)}
                   disabled={Boolean(busyId)}
                   accessibilityRole="button"
-                  accessibilityLabel={t('owner.gotMoney', { price: entry.price_inr })}
+                  accessibilityLabel={t('owner.gotMoneyA11y', { price: entry.price_inr })}
                 >
                   <Ionicons name="cash-outline" size={18} color="#8A5A32" />
                   <Text style={styles.collectBtnText}>
-                    {busyId === entry.id ? '…' : t('owner.gotMoney', { price: entry.price_inr })}
+                    {busyId === entry.id ? '…' : t('owner.gotMoney')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1897,6 +1910,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     flexDirection: 'row',
     gap: 4,
+  },
+  moreBtnIcon: {
+    width: 46,
+    minHeight: 46,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   moreBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
   moreList: { gap: 8, marginTop: 4 },

@@ -521,26 +521,33 @@ export default function DayClose() {
             ) : (
               <View style={styles.busyBlock}>
                 <Text style={styles.sectionTitle}>Days with visits · {monthDays.length}</Text>
-                {monthDays.map((row) => (
-                  <TouchableOpacity
-                    key={row.date}
-                    style={styles.dayRow}
-                    onPress={() => openDay(row.date)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${row.label}, taken ${inr(row.taken)}`}
-                  >
-                    <View style={styles.rowBody}>
-                      <Text style={styles.rowName}>{row.label}</Text>
-                      <Text style={styles.rowMeta}>
-                        {row.visitCount} visit{row.visitCount === 1 ? '' : 's'}
-                        {row.doneCount ? ` · ${row.doneCount} done` : ''}
-                        {row.stillDue > 0 ? ` · due ${inr(row.stillDue)}` : ''}
+                {monthDays.map((row) => {
+                  const amountFocus = row.taken > 0 ? row.taken : row.stillDue;
+                  const amountIsDue = row.taken <= 0 && row.stillDue > 0;
+                  return (
+                    <TouchableOpacity
+                      key={row.date}
+                      style={styles.dayRow}
+                      onPress={() => openDay(row.date)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${row.label}, taken ${inr(row.taken)}${row.stillDue > 0 ? `, due ${inr(row.stillDue)}` : ''}`}
+                    >
+                      <View style={styles.rowBody}>
+                        <Text style={styles.rowName}>{row.label}</Text>
+                        <Text style={styles.rowMeta}>
+                          {row.visitCount} visit{row.visitCount === 1 ? '' : 's'}
+                          {row.doneCount ? ` · ${row.doneCount} done` : ''}
+                          {row.taken > 0 ? ` · taken ${inr(row.taken)}` : ''}
+                          {row.stillDue > 0 ? ` · due ${inr(row.stillDue)}` : ''}
+                        </Text>
+                      </View>
+                      <Text style={[styles.rowAmount, amountIsDue && styles.rowAmountDue]}>
+                        {inr(amountFocus)}
                       </Text>
-                    </View>
-                    <Text style={styles.rowAmount}>{inr(row.taken)}</Text>
-                    <Ionicons name="chevron-forward" size={18} color="#8A837A" />
-                  </TouchableOpacity>
-                ))}
+                      <Ionicons name="chevron-forward" size={18} color="#8A837A" />
+                    </TouchableOpacity>
+                  );
+                })}
               </View>
             )}
           </View>
@@ -646,7 +653,7 @@ export default function DayClose() {
             ]}
           >
             <ScrollView keyboardShouldPersistTaps="handled" bounces={false} contentContainerStyle={styles.collectSheetContent}>
-              <Text style={styles.sheetTitle}>Collect money</Text>
+              <Text style={styles.sheetTitle}>Got money</Text>
               <Text style={styles.sheetHint}>Booked amount is a start. Edit if they added hair, color, beard, or extras.</Text>
               {collectBooking ? (
                 <>
@@ -839,6 +846,7 @@ const styles = StyleSheet.create({
   rowName: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
   rowMeta: { color: '#746E65', fontFamily: font.regular, fontSize: 12, marginTop: 2 },
   rowAmount: { color: '#1E2C26', fontFamily: font.bold, fontSize: 13, flexShrink: 0 },
+  rowAmountDue: { color: '#9A5724' },
   collectBtn: { minWidth: 88, maxWidth: 110, minHeight: 44, borderRadius: 12, backgroundColor: '#F4E0C8', paddingHorizontal: 10, paddingVertical: 6, alignItems: 'center', justifyContent: 'center' },
   collectText: { color: '#704B14', fontFamily: font.bold, fontSize: 12 },
   collectAmount: { color: '#704B14', fontFamily: font.extrabold, fontSize: 13, marginTop: 1 },
