@@ -78,57 +78,62 @@ type QueuePayload = {
 
 const POLL_MS = 12000;
 
-/** Mini floor map: this guest’s chair green, other busy soft, free outline. */
+/** Compact floor strip: lead “Chair N” + quiet seat dots (mine / busy / free). */
 function ChairSeatRow({
   chairCount,
   activeChair,
   busyChairs,
   label,
+  lead,
 }: {
   chairCount: number;
   activeChair?: number | null;
   busyChairs: Set<number>;
   label: string;
+  lead: string;
 }) {
   const seats = Math.min(20, Math.max(1, chairCount));
+  const active = activeChair != null ? Number(activeChair) : null;
   return (
     <View
-      style={styles.seatRow}
+      style={styles.seatStrip}
       accessible
       accessibilityRole="text"
       accessibilityLabel={label}
     >
-      {Array.from({ length: seats }, (_, i) => {
-        const n = i + 1;
-        const mine = activeChair != null && n === Number(activeChair);
-        const busy = !mine && busyChairs.has(n);
-        return (
-          <View
-            key={n}
-            style={[
-              styles.seat,
-              mine && styles.seatMine,
-              busy && styles.seatBusy,
-              !mine && !busy && styles.seatFree,
-            ]}
-          >
-            <Ionicons
-              name={mine || busy ? 'person' : 'person-outline'}
-              size={11}
-              color={mine ? '#F4FBF6' : busy ? '#5E5952' : '#A39B90'}
-            />
-            <Text
+      <View style={styles.seatStripLead}>
+        <Ionicons name="cut-outline" size={12} color="#1E2C26" />
+        <Text style={styles.seatStripLeadText} numberOfLines={1}>{lead}</Text>
+      </View>
+      <View style={styles.seatStripDivider} />
+      <View style={styles.seatStripDots}>
+        {Array.from({ length: seats }, (_, i) => {
+          const n = i + 1;
+          const mine = active != null && n === active;
+          const busy = !mine && busyChairs.has(n);
+          return (
+            <View
+              key={n}
               style={[
-                styles.seatNum,
-                mine && styles.seatNumMine,
-                busy && styles.seatNumBusy,
+                styles.seatDot,
+                mine && styles.seatDotMine,
+                busy && styles.seatDotBusy,
+                !mine && !busy && styles.seatDotFree,
               ]}
             >
-              {n}
-            </Text>
-          </View>
-        );
-      })}
+              <Text
+                style={[
+                  styles.seatDotNum,
+                  mine && styles.seatDotNumMine,
+                  busy && styles.seatDotNumBusy,
+                ]}
+              >
+                {n}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
     </View>
   );
 }
@@ -819,6 +824,11 @@ export default function OwnerDeskToday() {
                         chairCount={chairCount}
                         activeChair={entry.chair_no}
                         busyChairs={busyChairs}
+                        lead={
+                          entry.chair_no
+                            ? t('owner.chairN', { n: entry.chair_no })
+                            : t('owner.inChair')
+                        }
                         label={
                           entry.chair_no
                             ? t('owner.chairInService', { n: entry.chair_no })
@@ -827,7 +837,7 @@ export default function OwnerDeskToday() {
                       />
                     ) : (
                       <View style={styles.inChairPill}>
-                        <Ionicons name="cut-outline" size={13} color="#1E2C26" />
+                        <Ionicons name="cut-outline" size={12} color="#1E2C26" />
                         <Text style={styles.inChairPillText}>{t('owner.inChair')}</Text>
                       </View>
                     )
@@ -1883,53 +1893,81 @@ const styles = StyleSheet.create({
   inChairPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 5,
     backgroundColor: '#DCE9DF',
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
   },
-  inChairPillText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.5 },
-  seatRow: {
+  inChairPillText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.2 },
+  seatStrip: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    flexShrink: 1,
+    maxWidth: '82%',
+    minWidth: 0,
+    backgroundColor: '#DCE9DF',
+    borderRadius: 999,
+    paddingLeft: 10,
+    paddingRight: 8,
+    paddingVertical: 5,
+  },
+  seatStripLead: {
+    flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     flexShrink: 1,
-    maxWidth: '78%',
+    minWidth: 0,
   },
-  seat: {
-    minWidth: 28,
-    minHeight: 28,
-    paddingHorizontal: 5,
+  seatStripLeadText: {
+    color: '#1E2C26',
+    fontFamily: font.bold,
+    fontSize: 11,
+    letterSpacing: 0.2,
+  },
+  seatStripDivider: {
+    width: 1,
+    alignSelf: 'stretch',
+    backgroundColor: 'rgba(30,44,38,0.12)',
+    marginVertical: 2,
+  },
+  seatStripDots: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 1,
+    flexWrap: 'wrap',
+  },
+  seatDot: {
+    width: 18,
+    height: 18,
     borderRadius: 9,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 2,
   },
-  seatMine: {
-    backgroundColor: '#2F6B45',
-    borderColor: '#2F6B45',
+  seatDotMine: {
+    width: 22,
+    height: 22,
+    borderRadius: 11,
+    backgroundColor: '#1E2C26',
   },
-  seatBusy: {
-    backgroundColor: '#DDD5C8',
-    borderColor: '#C9BFB0',
+  seatDotBusy: {
+    backgroundColor: 'rgba(30,44,38,0.22)',
   },
-  seatFree: {
-    backgroundColor: 'rgba(255,254,251,0.92)',
-    borderColor: '#C2B9AC',
-    borderStyle: 'dashed',
+  seatDotFree: {
+    backgroundColor: 'transparent',
+    borderWidth: 1.5,
+    borderColor: 'rgba(30,44,38,0.28)',
   },
-  seatNum: {
-    color: '#8A837A',
-    fontFamily: font.extrabold,
-    fontSize: 11,
+  seatDotNum: {
+    color: '#5E5952',
+    fontFamily: font.bold,
+    fontSize: 9,
     letterSpacing: -0.2,
   },
-  seatNumMine: { color: '#F4FBF6' },
-  seatNumBusy: { color: '#5E5952' },
+  seatDotNumMine: { color: '#F7F1E8', fontSize: 10 },
+  seatDotNumBusy: { color: '#1E2C26' },
   cardLabel: { color: '#8A837A', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.8, flexShrink: 1 },
   cardLabelNext: { color: '#9A5724' },
   cardPrice: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 16 },
