@@ -327,7 +327,14 @@ export function buildMonthCalendar(yyyyMm: string, bookings: any[], todayIso = '
 /** Compact rupee for calendar cells, e.g. ₹1.2k */
 export function inrShort(amount: number): string {
   const value = Math.round(Number(amount) || 0);
-  if (value >= 100000) return `₹${(value / 100000).toFixed(value % 100000 === 0 ? 0 : 1)}L`;
-  if (value >= 1000) return `₹${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1)}k`;
+  // Keep calendar cells narrow: prefer short forms once past 3 digits.
+  if (value >= 100000) {
+    const lakhs = value / 100000;
+    return `₹${lakhs >= 10 || value % 100000 === 0 ? Math.round(lakhs) : lakhs.toFixed(1)}L`;
+  }
+  if (value >= 1000) {
+    const thousands = value / 1000;
+    return `₹${value % 1000 === 0 || thousands >= 10 ? Math.round(thousands) : thousands.toFixed(1)}k`;
+  }
   return `₹${value}`;
 }

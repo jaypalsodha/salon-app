@@ -1077,7 +1077,7 @@ export default function SalonEditor() {
               <View style={styles.ownerReviewsHeader}>
                 <View style={styles.ownerReviewsTitleCol}>
                   <Text style={styles.soloTitle}>Customer reviews</Text>
-                  <Text style={styles.hint}>
+                  <Text style={[styles.hint, styles.ownerReviewsLead]}>
                     {ownerReviewMeta.review_count
                       ? 'What guests wrote after finished visits. Customers see the same notes on your public page.'
                       : 'Reviews appear here after a guest finishes a visit and leaves stars.'}
@@ -1100,7 +1100,9 @@ export default function SalonEditor() {
               {!reviewsLoading && ownerReviews.length === 0 ? (
                 <View style={styles.ownerReviewsEmpty}>
                   <Ionicons name="chatbubble-ellipses-outline" size={22} color="#9A5724" />
-                  <Text style={styles.hint}>No reviews yet. Keep finishing visits — guests rate from Bookings after Done.</Text>
+                  <Text style={[styles.hint, styles.ownerReviewsEmptyCopy]}>
+                    No reviews yet. Keep finishing visits — guests rate from Bookings after Done.
+                  </Text>
                 </View>
               ) : null}
 
@@ -1133,7 +1135,9 @@ export default function SalonEditor() {
                       </View>
                     </View>
                     {review.comment ? (
-                      <Text style={styles.ownerReviewComment}>{review.comment}</Text>
+                      <Text style={styles.ownerReviewComment} selectable>
+                        {review.comment}
+                      </Text>
                     ) : (
                       <Text style={styles.ownerReviewNoComment}>Rated with stars only</Text>
                     )}
@@ -1167,17 +1171,47 @@ const styles = StyleSheet.create({
   editor: { flex: 1 },
   chrome: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 10, borderBottomWidth: 1, borderBottomColor: '#E8E0D3', backgroundColor: '#F7F1E8', gap: 10 },
   scrollBody: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 28 },
-  panel: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 18, padding: 14 },
+  panel: {
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    borderRadius: 18,
+    padding: 14,
+    width: '100%',
+    maxWidth: '100%',
+    overflow: 'hidden',
+  },
   saveFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 8, backgroundColor: '#F7F1E8', borderTopWidth: 1, borderTopColor: '#E8E0D3' },
-  tabBar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, backgroundColor: '#EBE3D6', borderRadius: 16, padding: 4 },
-  tab: { flexGrow: 1, flexBasis: '30%', minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tabBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    backgroundColor: '#EBE3D6',
+    borderRadius: 16,
+    padding: 4,
+    width: '100%',
+    maxWidth: '100%',
+  },
+  tab: {
+    flexGrow: 1,
+    flexBasis: '30%',
+    minWidth: 0,
+    minHeight: 40,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 4,
+    overflow: 'hidden',
+  },
   tabOn: { backgroundColor: '#1E2C26' },
-  tabText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
+  tabText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12, textAlign: 'center' },
   tabTextOn: { color: '#F7F1E8' },
-  tabBadge: { marginTop: 1, color: '#746E65', fontFamily: font.medium, fontSize: 10 },
+  tabBadge: { marginTop: 1, color: '#746E65', fontFamily: font.medium, fontSize: 10, textAlign: 'center' },
   tabBadgeOn: { color: '#D5E6D8' },
-  ownerReviewsHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 4 },
+  ownerReviewsHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 4, width: '100%' },
   ownerReviewsTitleCol: { flex: 1, minWidth: 0 },
+  ownerReviewsLead: { marginBottom: 0, flexShrink: 1 },
+  ownerReviewsEmptyCopy: { flex: 1, minWidth: 0, marginBottom: 0 },
   ownerScoreBadge: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1186,6 +1220,7 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     paddingHorizontal: 12,
     minHeight: 40,
+    flexShrink: 0,
   },
   ownerScoreValue: { fontFamily: font.extrabold, color: '#1E2C26', fontSize: 16 },
   ownerReviewsEmpty: {
@@ -1196,6 +1231,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     padding: 12,
     marginTop: 4,
+    width: '100%',
   },
   ownerReviewItem: {
     marginTop: 10,
@@ -1206,8 +1242,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 12,
     gap: 8,
+    width: '100%',
+    maxWidth: '100%',
+    overflow: 'hidden',
   },
-  ownerReviewIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  ownerReviewIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10, width: '100%' },
   ownerReviewAvatar: {
     width: 36,
     height: 36,
@@ -1215,13 +1254,21 @@ const styles = StyleSheet.create({
     backgroundColor: '#D5E6D8',
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   ownerReviewAvatarText: { fontFamily: font.bold, color: '#1E2C26', fontSize: 14 },
   ownerReviewIdentityText: { flex: 1, minWidth: 0, gap: 1 },
   ownerReviewAuthor: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   ownerReviewMeta: { color: '#9A9288', fontFamily: font.medium, fontSize: 12 },
   ownerReviewStars: { flexDirection: 'row', gap: 1, flexShrink: 0 },
-  ownerReviewComment: { color: '#1E2C26', fontFamily: font.regular, fontSize: 14, lineHeight: 20 },
+  ownerReviewComment: {
+    color: '#1E2C26',
+    fontFamily: font.regular,
+    fontSize: 14,
+    lineHeight: 20,
+    width: '100%',
+    flexShrink: 1,
+  },
   ownerReviewNoComment: { color: '#9A9288', fontFamily: font.medium, fontSize: 12, fontStyle: 'italic' },
   servicePickList: { gap: 8 },
   servicePick: {
