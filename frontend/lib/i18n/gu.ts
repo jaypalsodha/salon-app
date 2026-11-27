@@ -135,7 +135,7 @@ const gu: Dict = {
   'owner.waiting': 'રાહ',
   'owner.inChair': 'ખુરશી પર',
   'owner.chairN': 'ખુરશી {n}',
-  'owner.chairInService': 'ખુરશી {n} · ખુરશી પર',
+  'owner.chairInService': 'ખુરશી પર · {n}',
   'owner.pickChair': 'ખુરશી પસંદ કરો',
   'owner.pickChairHint': '{name} કઈ ખુરશી પર છે?',
   'owner.pickStylist': 'કોણ કરી રહ્યા છે?',

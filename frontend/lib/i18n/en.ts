@@ -135,7 +135,7 @@ const en: Dict = {
   'owner.waiting': 'Waiting',
   'owner.inChair': 'In chair',
   'owner.chairN': 'Chair {n}',
-  'owner.chairInService': 'Chair {n} · In chair',
+  'owner.chairInService': 'In chair · {n}',
   'owner.pickChair': 'Pick a chair',
   'owner.pickChairHint': 'Where is {name} sitting?',
   'owner.pickStylist': 'Who is serving?',

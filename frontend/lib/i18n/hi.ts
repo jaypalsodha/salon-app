@@ -135,7 +135,7 @@ const hi: Dict = {
   'owner.waiting': 'इंतज़ार',
   'owner.inChair': 'कुर्सी पर',
   'owner.chairN': 'कुर्सी {n}',
-  'owner.chairInService': 'कुर्सी {n} · कुर्सी पर',
+  'owner.chairInService': 'कुर्सी पर · {n}',
   'owner.pickChair': 'कुर्सी चुनें',
   'owner.pickChairHint': '{name} किस कुर्सी पर हैं?',
   'owner.pickStylist': 'कौन कर रहा है?',
