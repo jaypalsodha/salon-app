@@ -153,6 +153,8 @@ export default function OwnerDeskToday() {
   const [walkOpen, setWalkOpen] = useState(false);
   const [walkName, setWalkName] = useState('');
   const [walkPhone, setWalkPhone] = useState('');
+  const [walkError, setWalkError] = useState('');
+  const [hideRecentNoShows, setHideRecentNoShows] = useState(false);
   const [startEntry, setStartEntry] = useState<QueueEntry | null>(null);
   const [startChair, setStartChair] = useState<number | null>(null);
   const [startStaffId, setStartStaffId] = useState<string | null>(null);
@@ -410,9 +412,18 @@ export default function OwnerDeskToday() {
     void loadWeekMoney();
   };
 
+  const dismissWalkIn = () => {
+    Keyboard.dismiss();
+    setWalkOpen(false);
+    setWalkName('');
+    setWalkPhone('');
+    setWalkError('');
+  };
+
   const openWalkIn = () => {
     setWalkName('');
     setWalkPhone('');
+    setWalkError('');
     setWalkOpen(true);
   };
 
@@ -425,9 +436,10 @@ export default function OwnerDeskToday() {
     const name = walkName.trim();
     const phone = walkPhone.replace(/\D/g, '');
     if (phone && !/^[6-9]\d{9}$/.test(phone)) {
-      setError('Phone must be 10 digits starting with 6-9');
+      setWalkError(t('owner.walkPhoneInvalid'));
       return;
     }
+    setWalkError('');
     setBusyId(`walk:${serviceId}`);
     const res = await api('/api/owner/queue/walk-in', {
       method: 'POST',
@@ -443,14 +455,12 @@ export default function OwnerDeskToday() {
       }),
     });
     setBusyId('');
-    setWalkOpen(false);
-    setWalkName('');
-    setWalkPhone('');
     Keyboard.dismiss();
     if (!res.ok) {
-      setError(res.error || 'Could not add walk-in');
+      setWalkError(res.error || 'Could not add walk-in');
       return;
     }
+    dismissWalkIn();
     setNotice(t('owner.walkAdded'));
     await load();
   };
@@ -598,7 +608,11 @@ export default function OwnerDeskToday() {
   );
   const freeChairs = Array.from({ length: chairCount }, (_, i) => i + 1).filter((n) => !busyChairs.has(n));
   const needsPay = data?.needs_payment || [];
-  const recentNoShows = data?.recent_no_shows || [];
+  const recentNoShows = hideRecentNoShows ? [] : (data?.recent_no_shows || []);
+  const walkServiceListMax = Math.max(
+    160,
+    Math.min(320, windowHeight - keyboardHeight - insets.bottom - 340),
+  );
   const liveStatus = (salon?.live_status || 'closed') as LiveStatus;
   const services = salon?.services || [];
   const defaultServiceId = salon?.default_service_id || services[0]?.id;
@@ -682,34 +696,6 @@ export default function OwnerDeskToday() {
               );
             })}
           </View>
-        ) : null}
-
-        {salon?.id ? (
-          <TouchableOpacity
-            style={styles.reviewsStrip}
-            onPress={() => router.push({ pathname: '/owner/salon', params: { tab: 'reviews' } })}
-            accessibilityRole="button"
-            accessibilityLabel={
-              Number(salon.review_count || 0) > 0
-                ? `Customer reviews, ${Number(salon.rating || 0).toFixed(1)} from ${salon.review_count}`
-                : 'Customer reviews, none yet'
-            }
-          >
-            <View style={styles.reviewsStripIcon}>
-              <Ionicons name="star" size={16} color="#C17A3A" />
-            </View>
-            <View style={styles.reviewsStripCopy}>
-              <Text style={styles.reviewsStripTitle}>
-                {Number(salon.review_count || 0) > 0
-                  ? `${Number(salon.rating || 0).toFixed(1)} · ${salon.review_count} ${Number(salon.review_count) === 1 ? 'review' : 'reviews'}`
-                  : 'No customer reviews yet'}
-              </Text>
-              <Text style={styles.reviewsStripHint}>
-                {Number(salon.review_count || 0) > 0 ? 'Read what guests wrote' : 'Opens when guests rate finished visits'}
-              </Text>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#1E2C26" />
-          </TouchableOpacity>
         ) : null}
 
         {salon?.id && weekLoaded ? (
@@ -966,7 +952,20 @@ export default function OwnerDeskToday() {
 
         {recentNoShows.length ? (
           <View style={styles.paySection}>
-            <Text style={styles.sectionTitle}>{t('owner.recentNoShows')}</Text>
+            <View style={styles.sectionTitleRow}>
+              <Text style={styles.sectionTitle}>{t('owner.recentNoShows')}</Text>
+              <TouchableOpacity
+                style={styles.sectionDismiss}
+                onPress={() => setHideRecentNoShows(true)}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.hideNoShows')}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={18} color="#5E5952" />
+                <Text style={styles.sectionDismissText}>{t('owner.hideNoShows')}</Text>
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.sectionHint}>{t('owner.recentNoShowsHint')}</Text>
             {recentNoShows.map((entry) => (
               <View key={`noshow-${entry.id}`} style={[styles.card, styles.cardNoShow]}>
                 <Text style={styles.cardName}>{entry.customer_name}</Text>
@@ -1215,7 +1214,7 @@ export default function OwnerDeskToday() {
         visible={walkOpen}
         transparent
         animationType="slide"
-        onRequestClose={() => { Keyboard.dismiss(); setWalkOpen(false); }}
+        onRequestClose={dismissWalkIn}
       >
         <View style={styles.sheetBg}>
           <Pressable
@@ -1225,8 +1224,10 @@ export default function OwnerDeskToday() {
                 Keyboard.dismiss();
                 return;
               }
-              setWalkOpen(false);
+              dismissWalkIn();
             }}
+            accessibilityRole="button"
+            accessibilityLabel={t('owner.cancel')}
           />
           <View
             style={[
@@ -1234,17 +1235,31 @@ export default function OwnerDeskToday() {
               {
                 marginBottom: keyboardHeight,
                 paddingBottom: keyboardHeight > 0 ? 12 : Math.max(16, insets.bottom + 8),
-                maxHeight: Math.max(320, windowHeight - keyboardHeight - 24),
+                maxHeight: Math.max(360, windowHeight - keyboardHeight - 24),
               },
             ]}
           >
-            <Text style={styles.sheetTitle}>{t('owner.walkSheet')}</Text>
+            <View style={styles.sheetHead}>
+              <Text style={styles.sheetTitle}>{t('owner.walkSheet')}</Text>
+              <TouchableOpacity
+                style={styles.sheetX}
+                onPress={dismissWalkIn}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.cancel')}
+                hitSlop={8}
+              >
+                <Ionicons name="close" size={22} color="#1E2C26" />
+              </TouchableOpacity>
+            </View>
             <Text style={styles.sheetHint}>{t('owner.walkHint')}</Text>
             <Text style={styles.amountLabel}>{t('owner.walkName')}</Text>
             <TextInput
               style={styles.walkNameInput}
               value={walkName}
-              onChangeText={setWalkName}
+              onChangeText={(value) => {
+                setWalkName(value);
+                if (walkError) setWalkError('');
+              }}
               placeholder={t('owner.walkNamePlaceholder')}
               placeholderTextColor="#8A837A"
               autoCapitalize="words"
@@ -1258,7 +1273,10 @@ export default function OwnerDeskToday() {
             <TextInput
               style={styles.walkNameInput}
               value={walkPhone}
-              onChangeText={setWalkPhone}
+              onChangeText={(value) => {
+                setWalkPhone(value.replace(/\D/g, '').slice(0, 10));
+                if (walkError) setWalkError('');
+              }}
               placeholder={t('owner.walkPhonePlaceholder')}
               placeholderTextColor="#8A837A"
               keyboardType="phone-pad"
@@ -1270,46 +1288,54 @@ export default function OwnerDeskToday() {
               accessibilityLabel={t('owner.walkPhone')}
               maxLength={10}
             />
+            {walkError ? <Banner message={walkError} /> : null}
+            <Text style={styles.sheetSectionLabel}>{t('owner.walkPickService')}</Text>
             <ScrollView
-              style={styles.walkServiceList}
+              style={[styles.walkServiceList, { maxHeight: walkServiceListMax }]}
               contentContainerStyle={styles.walkServiceListContent}
               keyboardShouldPersistTaps="handled"
               nestedScrollEnabled
               showsVerticalScrollIndicator
             >
-              {services.map((service) => (
-                <TouchableOpacity
-                  key={service.id}
-                  style={[styles.serviceRow, service.id === defaultServiceId && styles.serviceRowOn]}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    void addWalkIn(service.id);
-                  }}
-                  disabled={Boolean(busyId)}
-                  accessibilityRole="button"
-                  accessibilityLabel={service.name}
-                >
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.serviceName}>{service.name}</Text>
-                    <Text style={styles.serviceMeta}>{service.duration_min} min · {inr(service.price_inr)}</Text>
-                  </View>
-                  {service.id === defaultServiceId ? <Text style={styles.defaultTag}>{t('owner.usual')}</Text> : null}
-                </TouchableOpacity>
-              ))}
+              {services.length === 0 ? (
+                <Text style={styles.sheetHint}>{t('owner.walkNoServices')}</Text>
+              ) : (
+                services.map((service) => (
+                  <TouchableOpacity
+                    key={service.id}
+                    style={[styles.serviceRow, service.id === defaultServiceId && styles.serviceRowOn]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      void addWalkIn(service.id);
+                    }}
+                    disabled={Boolean(busyId)}
+                    accessibilityRole="button"
+                    accessibilityLabel={service.name}
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.serviceName}>{service.name}</Text>
+                      <Text style={styles.serviceMeta}>{service.duration_min} min · {inr(service.price_inr)}</Text>
+                    </View>
+                    {service.id === defaultServiceId ? <Text style={styles.defaultTag}>{t('owner.usual')}</Text> : null}
+                    {busyId === `walk:${service.id}` ? (
+                      <ActivityIndicator color="#1E2C26" />
+                    ) : (
+                      <Ionicons name="add-circle-outline" size={22} color="#1E2C26" />
+                    )}
+                  </TouchableOpacity>
+                ))
+              )}
             </ScrollView>
-            <TouchableOpacity
-              style={styles.sheetCancel}
-              onPress={() => {
-                Keyboard.dismiss();
-                setWalkOpen(false);
-                setWalkName('');
-                setWalkPhone('');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={t('owner.cancel')}
-            >
-              <Text style={styles.sheetCancelText}>{t('owner.cancel')}</Text>
-            </TouchableOpacity>
+            <View style={styles.formActions}>
+              <TouchableOpacity
+                style={styles.sheetCancelBtn}
+                onPress={dismissWalkIn}
+                accessibilityRole="button"
+                accessibilityLabel={t('owner.cancel')}
+              >
+                <Text style={styles.sheetCancelBtnText}>{t('owner.cancel')}</Text>
+              </TouchableOpacity>
+            </View>
           </View>
         </View>
       </Modal>
@@ -1674,31 +1700,6 @@ const styles = StyleSheet.create({
   profileMenuText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   profileMenuTextDanger: { color: '#9C4034', fontFamily: font.semibold, fontSize: 14 },
   statusRow: { flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 8 },
-  reviewsStrip: {
-    marginTop: 2,
-    marginBottom: 10,
-    minHeight: 58,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E8E0D3',
-    backgroundColor: '#FFFEFB',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  reviewsStripIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 14,
-    backgroundColor: '#F4E0C8',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  reviewsStripCopy: { flex: 1, minWidth: 0, gap: 1 },
-  reviewsStripTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
-  reviewsStripHint: { color: '#5E5952', fontFamily: font.regular, fontSize: 12 },
   moneyStrip: {
     marginTop: 0,
     marginBottom: 10,
@@ -2048,7 +2049,24 @@ const styles = StyleSheet.create({
   promptText: { color: '#9A5724', fontFamily: font.semibold, fontSize: 15 },
   promptActions: { flexDirection: 'row', gap: 8 },
   paySection: { marginTop: 18, gap: 4 },
-  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17, marginBottom: 4 },
+  sectionTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginBottom: 2,
+  },
+  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17, flexShrink: 1 },
+  sectionHint: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, marginBottom: 6 },
+  sectionDismiss: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 36,
+    paddingHorizontal: 8,
+    borderRadius: 12,
+  },
+  sectionDismissText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 13 },
   fabBar: {
     position: 'absolute',
     left: 16,
@@ -2075,14 +2093,40 @@ const styles = StyleSheet.create({
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
     paddingHorizontal: 20,
-    paddingTop: 20,
-    gap: 8,
+    paddingTop: 16,
+    gap: 6,
   },
-  walkServiceList: { flexGrow: 0, flexShrink: 1 },
+  sheetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+    marginBottom: 2,
+  },
+  sheetX: {
+    width: 40,
+    height: 40,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#EBE3D6',
+  },
+  walkServiceList: { flexGrow: 0, flexShrink: 1, minHeight: 120 },
   walkServiceListContent: { gap: 8, paddingBottom: 4 },
   collectSheetContent: { paddingBottom: 8, gap: 4 },
-  sheetTitle: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 22 },
-  sheetHint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8 },
+  sheetTitle: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 22, flex: 1 },
+  sheetHint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 4 },
+  sheetCancelBtn: {
+    flex: 1,
+    minHeight: 48,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: '#E6DDD0',
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetCancelBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
   sheetSectionLabel: {
     color: '#1E2C26',
     fontFamily: font.semibold,
