@@ -462,6 +462,12 @@ async def build_owner_queue_payload(salon: dict) -> dict:
         for person in (salon.get("staff") or [])
         if person.get("id") and person.get("name")
     ]
+    rating_count = int(salon.get("rating_count") or 0)
+    rating_avg = (
+        round(float(salon.get("rating_sum") or 0) / rating_count, 1)
+        if rating_count
+        else None
+    )
     return {
         "salon": {
             "id": str(salon["_id"]),
@@ -470,6 +476,8 @@ async def build_owner_queue_payload(salon: dict) -> dict:
             "live_status": live_status_of(salon, now),
             "is_active": bool(salon.get("is_active")),
             "default_service_id": default_service_id,
+            "rating": rating_avg,
+            "review_count": rating_count,
             "services": [
                 {
                     "id": s.get("id"),

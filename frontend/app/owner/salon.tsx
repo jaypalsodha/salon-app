@@ -2,8 +2,8 @@ import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Activi
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useCallback, useState } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useState } from 'react';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useScreenHeader } from '../../lib/screenHeader';
 import * as Location from 'expo-location';
 import { api, bearer } from '../../lib/api';
@@ -21,7 +21,15 @@ const DURATIONS = ['20', '30', '60', '90'];
 type ServiceDraft = { id: string; name: string; category: string; price: string; duration: string };
 type StaffLeave = { id: string; start_date: string; end_date: string };
 type PersonDraft = { id: string; name: string; leaves: StaffLeave[] };
-type SettingsTab = 'salon' | 'hours' | 'prices' | 'team' | 'queue';
+type OwnerReview = {
+  id: string;
+  rating: number;
+  comment?: string | null;
+  author_name?: string;
+  service_name?: string | null;
+  created_at?: string | null;
+};
+type SettingsTab = 'salon' | 'hours' | 'prices' | 'team' | 'queue' | 'reviews';
 
 const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'salon', label: 'Salon' },
@@ -29,7 +37,24 @@ const SETTINGS_TABS: { id: SettingsTab; label: string }[] = [
   { id: 'prices', label: 'Prices' },
   { id: 'team', label: 'Team' },
   { id: 'queue', label: 'Queue' },
+  { id: 'reviews', label: 'Reviews' },
 ];
+
+function formatOwnerReviewWhen(iso: string) {
+  return new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(new Date(iso));
+}
+
+function tabFromParam(value: string | string[] | undefined): SettingsTab | null {
+  const raw = Array.isArray(value) ? value[0] : value;
+  if (!raw) return null;
+  const match = SETTINGS_TABS.find((item) => item.id === raw);
+  return match ? match.id : null;
+}
 
 const GRACE_OPTIONS = [5, 10, 15, 20, 30];
 const LEAVE_AHEAD_OPTIONS = [10, 15, 20, 30];
@@ -63,12 +88,13 @@ const emptyService = (): ServiceDraft => ({ id: '', name: '', category: 'Haircut
 
 export default function SalonEditor() {
   const router = useRouter();
+  const params = useLocalSearchParams<{ tab?: string | string[] }>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [confirmClose, setConfirmClose] = useState(false);
-  const [tab, setTab] = useState<SettingsTab>('salon');
+  const [tab, setTab] = useState<SettingsTab>(() => tabFromParam(params.tab) || 'salon');
   const [salonName, setSalonName] = useState('');
   const [tagline, setTagline] = useState('');
   const [address, setAddress] = useState('');
@@ -92,11 +118,22 @@ export default function SalonEditor() {
   const [graceMin, setGraceMin] = useState(10);
   const [leaveAheadMin, setLeaveAheadMin] = useState(20);
   const [defaultServiceId, setDefaultServiceId] = useState('');
+  const [ownerReviews, setOwnerReviews] = useState<OwnerReview[]>([]);
+  const [ownerReviewMeta, setOwnerReviewMeta] = useState<{ rating: number | null; review_count: number }>({
+    rating: null,
+    review_count: 0,
+  });
+  const [reviewsLoading, setReviewsLoading] = useState(false);
   useScreenHeader({ headerShown: false, title: 'Salon settings', headerTitle: 'Salon settings' });
   const goBack = () => {
     if (router.canGoBack()) router.back();
     else router.replace('/owner/desk');
   };
+
+  useEffect(() => {
+    const next = tabFromParam(params.tab);
+    if (next) setTab(next);
+  }, [params.tab]);
   const chairCount = Math.max(1, Number(chairs) || 1);
   const firstOpenDay = week.find((day) => !day.closed);
   const openDays = week.filter((day) => !day.closed);
@@ -190,11 +227,52 @@ export default function SalonEditor() {
       setGraceMin(Number.isFinite(grace) && grace >= 1 ? grace : 10);
       const leave = Number(salon.leave_ahead_min);
       setLeaveAheadMin(Number.isFinite(leave) && leave >= 5 ? leave : 20);
+      setOwnerReviewMeta({
+        rating: salon.rating == null ? null : Number(salon.rating),
+        review_count: Number(salon.review_count || 0),
+      });
+    } else {
+      setHasSalon(false);
+      setOwnerReviews([]);
+      setOwnerReviewMeta({ rating: null, review_count: 0 });
     }
     setLoading(false);
   }, [router]);
 
+  const loadReviews = useCallback(async () => {
+    if (!hasSalon) return;
+    setReviewsLoading(true);
+    const { token, headers } = await bearer('owner_token');
+    if (!token) {
+      router.replace('/owner/login');
+      return;
+    }
+    const res = await api<{ rating: number | null; review_count: number; reviews: OwnerReview[] }>(
+      '/api/owner/reviews?limit=50',
+      { headers },
+    );
+    if (res.status === 401) {
+      router.replace('/owner/login');
+      return;
+    }
+    if (!res.ok || !res.data) {
+      setError(res.error || 'Could not load reviews');
+      setReviewsLoading(false);
+      return;
+    }
+    setOwnerReviews(Array.isArray(res.data.reviews) ? res.data.reviews : []);
+    setOwnerReviewMeta({
+      rating: res.data.rating ?? null,
+      review_count: Number(res.data.review_count || 0),
+    });
+    setReviewsLoading(false);
+  }, [hasSalon, router]);
+
   useFocusEffect(useCallback(() => { load(); }, [load]));
+
+  useFocusEffect(useCallback(() => {
+    if (tab === 'reviews') void loadReviews();
+  }, [tab, loadReviews]));
 
   const useMyLocation = async () => {
     setError('');
@@ -529,6 +607,9 @@ export default function SalonEditor() {
   const queueDefaultId = namedServices.some((service) => (service.id || '') === defaultServiceId)
     ? defaultServiceId
     : (namedServices[0]?.id || '');
+  const reviewsHint = ownerReviewMeta.review_count
+    ? `${ownerReviewMeta.rating != null ? Number(ownerReviewMeta.rating).toFixed(1) : '—'} · ${ownerReviewMeta.review_count}`
+    : 'No reviews yet';
   const tabHint = tab === 'salon'
     ? 'Name, place, chairs, and photo'
     : tab === 'hours'
@@ -537,7 +618,9 @@ export default function SalonEditor() {
         ? (serviceCount ? `${serviceCount} ${serviceCount === 1 ? 'price' : 'prices'}` : 'Add at least one service')
         : tab === 'queue'
           ? `Grace ${graceMin} min · Leave ${leaveAheadMin} min`
-          : (people.length ? `${people.length} ${people.length === 1 ? 'stylist' : 'stylists'}${leaveCount ? ` · ${leaveCount} leave` : ''}` : 'Optional · working alone is fine');
+          : tab === 'reviews'
+            ? reviewsHint
+            : (people.length ? `${people.length} ${people.length === 1 ? 'stylist' : 'stylists'}${leaveCount ? ` · ${leaveCount} leave` : ''}` : 'Optional · working alone is fine');
 
   return (
     <SafeAreaView style={styles.container}>
@@ -563,7 +646,9 @@ export default function SalonEditor() {
                     ? (people.length ? teamHint : '')
                     : item.id === 'queue'
                       ? String(graceMin)
-                      : '';
+                      : item.id === 'reviews'
+                        ? (ownerReviewMeta.review_count ? String(ownerReviewMeta.review_count) : '')
+                        : '';
               return (
                 <TouchableOpacity
                   key={item.id}
@@ -986,15 +1071,92 @@ export default function SalonEditor() {
               )}
             </View>
           ) : null}
+
+          {tab === 'reviews' ? (
+            <View style={styles.panel}>
+              <View style={styles.ownerReviewsHeader}>
+                <View style={styles.ownerReviewsTitleCol}>
+                  <Text style={styles.soloTitle}>Customer reviews</Text>
+                  <Text style={styles.hint}>
+                    {ownerReviewMeta.review_count
+                      ? 'What guests wrote after finished visits. Customers see the same notes on your public page.'
+                      : 'Reviews appear here after a guest finishes a visit and leaves stars.'}
+                  </Text>
+                </View>
+                {ownerReviewMeta.review_count > 0 ? (
+                  <View style={styles.ownerScoreBadge}>
+                    <Ionicons name="star" size={16} color="#C17A3A" />
+                    <Text style={styles.ownerScoreValue}>
+                      {ownerReviewMeta.rating != null ? Number(ownerReviewMeta.rating).toFixed(1) : '—'}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              {reviewsLoading ? (
+                <ActivityIndicator color="#1E2C26" style={{ marginVertical: 16 }} />
+              ) : null}
+
+              {!reviewsLoading && ownerReviews.length === 0 ? (
+                <View style={styles.ownerReviewsEmpty}>
+                  <Ionicons name="chatbubble-ellipses-outline" size={22} color="#9A5724" />
+                  <Text style={styles.hint}>No reviews yet. Keep finishing visits — guests rate from Bookings after Done.</Text>
+                </View>
+              ) : null}
+
+              {ownerReviews.map((review) => {
+                const author = String(review.author_name || 'Guest').trim() || 'Guest';
+                const initial = author.charAt(0).toUpperCase();
+                const rating = Number(review.rating || 0);
+                const meta = [review.service_name, review.created_at ? formatOwnerReviewWhen(review.created_at) : '']
+                  .filter(Boolean)
+                  .join(' · ');
+                return (
+                  <View key={review.id} style={styles.ownerReviewItem}>
+                    <View style={styles.ownerReviewIdentity}>
+                      <View style={styles.ownerReviewAvatar}>
+                        <Text style={styles.ownerReviewAvatarText}>{initial}</Text>
+                      </View>
+                      <View style={styles.ownerReviewIdentityText}>
+                        <Text style={styles.ownerReviewAuthor} numberOfLines={1}>{author}</Text>
+                        {meta ? <Text style={styles.ownerReviewMeta} numberOfLines={1}>{meta}</Text> : null}
+                      </View>
+                      <View style={styles.ownerReviewStars} accessibilityLabel={`${rating} of 5`}>
+                        {[1, 2, 3, 4, 5].map((star) => (
+                          <Ionicons
+                            key={star}
+                            name={star <= rating ? 'star' : 'star-outline'}
+                            size={12}
+                            color="#C17A3A"
+                          />
+                        ))}
+                      </View>
+                    </View>
+                    {review.comment ? (
+                      <Text style={styles.ownerReviewComment}>{review.comment}</Text>
+                    ) : (
+                      <Text style={styles.ownerReviewNoComment}>Rated with stars only</Text>
+                    )}
+                  </View>
+                );
+              })}
+            </View>
+          ) : null}
         </ScrollView>
 
-        <View style={styles.saveFooter}>
-          <Banner message={error} />
-          <Banner message={notice} tone="success" />
-          <TouchableOpacity style={[styles.btn, styles.stickyBtn, busy && styles.disabled]} disabled={busy} onPress={save} accessibilityRole="button">
-            <Text style={styles.btnText}>{busy ? 'Saving…' : hasSalon ? 'Save changes' : 'Publish salon'}</Text>
-          </TouchableOpacity>
-        </View>
+        {tab === 'reviews' ? (
+          <View style={styles.saveFooter}>
+            <Banner message={error} />
+          </View>
+        ) : (
+          <View style={styles.saveFooter}>
+            <Banner message={error} />
+            <Banner message={notice} tone="success" />
+            <TouchableOpacity style={[styles.btn, styles.stickyBtn, busy && styles.disabled]} disabled={busy} onPress={save} accessibilityRole="button">
+              <Text style={styles.btnText}>{busy ? 'Saving…' : hasSalon ? 'Save changes' : 'Publish salon'}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </KeyboardAvoidingView>
     </SafeAreaView>
   );
@@ -1007,13 +1169,60 @@ const styles = StyleSheet.create({
   scrollBody: { paddingHorizontal: 20, paddingTop: 14, paddingBottom: 28 },
   panel: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 18, padding: 14 },
   saveFooter: { paddingHorizontal: 20, paddingTop: 10, paddingBottom: 8, backgroundColor: '#F7F1E8', borderTopWidth: 1, borderTopColor: '#E8E0D3' },
-  tabBar: { flexDirection: 'row', gap: 6, backgroundColor: '#EBE3D6', borderRadius: 16, padding: 4 },
-  tab: { flex: 1, minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
+  tabBar: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, backgroundColor: '#EBE3D6', borderRadius: 16, padding: 4 },
+  tab: { flexGrow: 1, flexBasis: '30%', minHeight: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 4 },
   tabOn: { backgroundColor: '#1E2C26' },
   tabText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
   tabTextOn: { color: '#F7F1E8' },
   tabBadge: { marginTop: 1, color: '#746E65', fontFamily: font.medium, fontSize: 10 },
   tabBadgeOn: { color: '#D5E6D8' },
+  ownerReviewsHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 4 },
+  ownerReviewsTitleCol: { flex: 1, minWidth: 0 },
+  ownerScoreBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: '#F4E0C8',
+    borderRadius: 16,
+    paddingHorizontal: 12,
+    minHeight: 40,
+  },
+  ownerScoreValue: { fontFamily: font.extrabold, color: '#1E2C26', fontSize: 16 },
+  ownerReviewsEmpty: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 10,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 14,
+    padding: 12,
+    marginTop: 4,
+  },
+  ownerReviewItem: {
+    marginTop: 10,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    gap: 8,
+  },
+  ownerReviewIdentity: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  ownerReviewAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#D5E6D8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ownerReviewAvatarText: { fontFamily: font.bold, color: '#1E2C26', fontSize: 14 },
+  ownerReviewIdentityText: { flex: 1, minWidth: 0, gap: 1 },
+  ownerReviewAuthor: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  ownerReviewMeta: { color: '#9A9288', fontFamily: font.medium, fontSize: 12 },
+  ownerReviewStars: { flexDirection: 'row', gap: 1, flexShrink: 0 },
+  ownerReviewComment: { color: '#1E2C26', fontFamily: font.regular, fontSize: 14, lineHeight: 20 },
+  ownerReviewNoComment: { color: '#9A9288', fontFamily: font.medium, fontSize: 12, fontStyle: 'italic' },
   servicePickList: { gap: 8 },
   servicePick: {
     flexDirection: 'row',

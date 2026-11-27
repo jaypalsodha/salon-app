@@ -17,6 +17,8 @@ import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { LegalFooter } from '../../components/LegalFooter';
 import { SalonMark } from '../../components/SalonMark';
 
+type DiscoverSort = 'near' | 'rated';
+
 export default function Discover() {
   const router = useRouter();
   const { t } = useLocale();
@@ -25,6 +27,7 @@ export default function Discover() {
   const [error, setError] = useState('');
   const [location, setLocation] = useState({ lat: 23.185, lng: 72.618 });
   const [category, setCategory] = useState('All');
+  const [sortMode, setSortMode] = useState<DiscoverSort>('near');
   const [saved, setSaved] = useState<string[]>([]);
   const [query, setQuery] = useState('');
   const [located, setLocated] = useState(false);
@@ -41,13 +44,22 @@ export default function Discover() {
         setSaved([]);
       }
     });
+    AsyncStorage.getItem('discover_sort').then((value) => {
+      if (value === 'rated' || value === 'near') setSortMode(value);
+    });
+  }, []);
+
+  useEffect(() => {
     load();
-  }, [category, location]);
+  }, [category, location, sortMode]);
 
   const load = async () => {
     setLoading(true);
     setError('');
-    const res = await api<any[]>(`/api/salons?lat=${location.lat}&lng=${location.lng}&category=${encodeURIComponent(category)}`);
+    const sort = sortMode === 'rated' ? 'rating' : 'near';
+    const res = await api<any[]>(
+      `/api/salons?lat=${location.lat}&lng=${location.lng}&category=${encodeURIComponent(category)}&sort=${sort}`,
+    );
     if (!res.ok) {
       setError(res.error);
       setSalons([]);
@@ -55,6 +67,11 @@ export default function Discover() {
       setSalons(Array.isArray(res.data) ? res.data : []);
     }
     setLoading(false);
+  };
+
+  const chooseSort = async (next: DiscoverSort) => {
+    setSortMode(next);
+    await AsyncStorage.setItem('discover_sort', next);
   };
 
   const requestLocation = async () => {
@@ -99,6 +116,15 @@ export default function Discover() {
     return searchable.includes(needle);
   }).slice().sort((a, b) => {
     // API already sorts; keep a stable client re-sort after Saved/search filters.
+    if (sortMode === 'rated') {
+      const ar = typeof a.rating === 'number' ? a.rating : -1;
+      const br = typeof b.rating === 'number' ? b.rating : -1;
+      if (ar !== br) return br - ar;
+      const ac = Number(a.review_count) || 0;
+      const bc = Number(b.review_count) || 0;
+      if (ac !== bc) return bc - ac;
+      return (Number(a.distance_km) || 0) - (Number(b.distance_km) || 0);
+    }
     const aw = (a.wait || {}) as WaitInfo;
     const bw = (b.wait || {}) as WaitInfo;
     const aJoin = aw.accept_joins ? 0 : 1;
@@ -218,12 +244,42 @@ export default function Discover() {
               ))}
             </ChipRow>
           </View>
+          <View style={styles.sortRow}>
+            <Text style={styles.sortLabel}>{t('discover.sortBy')}</Text>
+            <View style={styles.sortChips}>
+              {([
+                { id: 'near' as const, label: t('discover.sortNear'), icon: 'navigate-outline' as const },
+                { id: 'rated' as const, label: t('discover.sortRated'), icon: 'star-outline' as const },
+              ]).map((item) => {
+                const on = sortMode === item.id;
+                return (
+                  <TouchableOpacity
+                    key={item.id}
+                    style={[styles.sortChip, on && styles.sortChipOn]}
+                    onPress={() => { void chooseSort(item.id); }}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={item.label}
+                  >
+                    <Ionicons name={item.icon} size={14} color={on ? '#F7F1E8' : '#1E2C26'} />
+                    <Text style={[styles.sortChipText, on && styles.sortChipTextOn]}>{item.label}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
         </View>
         {loading ? <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" /> : null}
         {error ? <View style={{ paddingHorizontal: 16 }}><Banner message={error} /></View> : null}
         {!loading && filtered.length > 0 ? (
           <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle}>{category === 'Saved' ? t('discover.saved') : t('discover.aroundYou')}</Text>
+            <Text style={styles.sectionTitle}>
+              {category === 'Saved'
+                ? t('discover.saved')
+                : sortMode === 'rated'
+                  ? t('discover.bestRated')
+                  : t('discover.aroundYou')}
+            </Text>
             <Text style={styles.sectionMeta}>
               {filtered.length === 1 ? t('discover.placeOne') : t('discover.places', { n: filtered.length })}
             </Text>
@@ -371,6 +427,28 @@ const styles = StyleSheet.create({
   locText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
   locTextOn: { color: '#F7F1E8' },
   filters: { marginBottom: 0 },
+  sortRow: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  sortLabel: { color: '#5E5952', fontFamily: font.semibold, fontSize: 12 },
+  sortChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, flex: 1 },
+  sortChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    minHeight: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    backgroundColor: '#F3EADF',
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  sortChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  sortChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
+  sortChipTextOn: { color: '#F7F1E8' },
   list: { flex: 1 },
   listContent: { paddingBottom: 28 },
   footerPad: { paddingHorizontal: 16, paddingBottom: 8 },

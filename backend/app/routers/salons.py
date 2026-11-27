@@ -62,7 +62,12 @@ def base_fields(salon: dict, free: int, open_now: bool):
 
 
 @router.get("/salons")
-async def list_salons(lat: float = Query(23.185), lng: float = Query(72.618), category: str = None):
+async def list_salons(
+    lat: float = Query(23.185),
+    lng: float = Query(72.618),
+    category: str = None,
+    sort: str = Query("near"),
+):
     query = {"is_active": True}
     if not settings.SHOW_DEMO_SALONS:
         query["is_demo"] = {"$ne": True}
@@ -80,13 +85,23 @@ async def list_salons(lat: float = Query(23.185), lng: float = Query(72.618), ca
         card["wait"] = wait
         card["live_status"] = (wait or {}).get("live_status") or live_status_of(salon, now)
         results.append(card)
-    # Accepting joins first, then nearer, then shorter wait
-    def sort_key(item):
-        wait = item.get("wait") or {}
-        accepting = 0 if wait.get("accept_joins") else 1
-        wait_min = wait.get("wait_min")
-        wait_rank = wait_min if isinstance(wait_min, (int, float)) else 10_000
-        return (accepting, item.get("distance_km") or 0, wait_rank)
+
+    mode = (sort or "near").strip().lower()
+    if mode in {"rating", "rated", "best"}:
+        # Highest rating first, then more reviews, then nearer.
+        def sort_key(item):
+            rating = item.get("rating")
+            rating_rank = -float(rating) if isinstance(rating, (int, float)) else 1.0
+            count_rank = -(item.get("review_count") or 0)
+            return (rating_rank, count_rank, item.get("distance_km") or 0)
+    else:
+        # Accepting joins first, then nearer, then shorter wait
+        def sort_key(item):
+            wait = item.get("wait") or {}
+            accepting = 0 if wait.get("accept_joins") else 1
+            wait_min = wait.get("wait_min")
+            wait_rank = wait_min if isinstance(wait_min, (int, float)) else 10_000
+            return (accepting, item.get("distance_km") or 0, wait_rank)
 
     results.sort(key=sort_key)
     return results

@@ -13,7 +13,7 @@ import { Banner } from '../../../components/Banner';
 import { ChipRow } from '../../../components/ChipRow';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { ScreenHeader } from '../../../components/ScreenHeader';
-import { inr } from '../../../lib/ownerDesk';
+import { bookingsInIstWeek, buildDayReport, inr, istMonthString, istWeekBounds } from '../../../lib/ownerDesk';
 import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../../lib/time';
 
 function dialablePhone(phone?: string | null): string | null {
@@ -59,6 +59,8 @@ type QueuePayload = {
     is_active: boolean;
     chairs?: number;
     default_service_id?: string | null;
+    rating?: number | null;
+    review_count?: number;
     services: Service[];
     staff?: StaffMember[];
   };
@@ -144,6 +146,9 @@ export default function OwnerDeskToday() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
+  const [weekTaken, setWeekTaken] = useState(0);
+  const [weekDue, setWeekDue] = useState(0);
+  const [weekLoaded, setWeekLoaded] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [walkOpen, setWalkOpen] = useState(false);
   const [walkName, setWalkName] = useState('');
@@ -222,13 +227,35 @@ export default function OwnerDeskToday() {
     setLoading(false);
   }, [router, t]);
 
+  const loadWeekMoney = useCallback(async () => {
+    const { token, headers } = await bearer('owner_token');
+    if (!token) return;
+    const weekStartMonth = istWeekBounds().start.slice(0, 7);
+    const thisMonth = istMonthString();
+    const months = weekStartMonth === thisMonth ? [thisMonth] : [weekStartMonth, thisMonth];
+    const chunks = await Promise.all(
+      months.map((month) => api<any[]>(`/api/owner/bookings?month=${month}`, { headers })),
+    );
+    if (chunks.some((res) => !res.ok || !Array.isArray(res.data))) {
+      setWeekLoaded(true);
+      return;
+    }
+    const merged = chunks.flatMap((res) => res.data as any[]);
+    const weekBookings = bookingsInIstWeek(merged);
+    const report = buildDayReport(weekBookings);
+    setWeekTaken(report.taken);
+    setWeekDue(report.stillDue);
+    setWeekLoaded(true);
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
       void load();
+      void loadWeekMoney();
       const timer = setInterval(() => { void load(); }, POLL_MS);
       return () => clearInterval(timer);
-    }, [load]),
+    }, [load, loadWeekMoney]),
   );
 
   useEffect(() => {
@@ -266,6 +293,7 @@ export default function OwnerDeskToday() {
     }
     setNotice(okMessage);
     await load();
+    void loadWeekMoney();
   };
 
   const availableStaff = (data?.salon?.staff || []).filter((person) => person.id && !person.on_leave);
@@ -379,6 +407,7 @@ export default function OwnerDeskToday() {
     setCollectEntry(null);
     setNotice('Money recorded');
     await load();
+    void loadWeekMoney();
   };
 
   const openWalkIn = () => {
@@ -653,6 +682,58 @@ export default function OwnerDeskToday() {
               );
             })}
           </View>
+        ) : null}
+
+        {salon?.id ? (
+          <TouchableOpacity
+            style={styles.reviewsStrip}
+            onPress={() => router.push({ pathname: '/owner/salon', params: { tab: 'reviews' } })}
+            accessibilityRole="button"
+            accessibilityLabel={
+              Number(salon.review_count || 0) > 0
+                ? `Customer reviews, ${Number(salon.rating || 0).toFixed(1)} from ${salon.review_count}`
+                : 'Customer reviews, none yet'
+            }
+          >
+            <View style={styles.reviewsStripIcon}>
+              <Ionicons name="star" size={16} color="#C17A3A" />
+            </View>
+            <View style={styles.reviewsStripCopy}>
+              <Text style={styles.reviewsStripTitle}>
+                {Number(salon.review_count || 0) > 0
+                  ? `${Number(salon.rating || 0).toFixed(1)} · ${salon.review_count} ${Number(salon.review_count) === 1 ? 'review' : 'reviews'}`
+                  : 'No customer reviews yet'}
+              </Text>
+              <Text style={styles.reviewsStripHint}>
+                {Number(salon.review_count || 0) > 0 ? 'Read what guests wrote' : 'Opens when guests rate finished visits'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#1E2C26" />
+          </TouchableOpacity>
+        ) : null}
+
+        {salon?.id && weekLoaded ? (
+          <TouchableOpacity
+            style={styles.moneyStrip}
+            onPress={() => router.push('/owner/desk/day-close')}
+            accessibilityRole="button"
+            accessibilityLabel={t('owner.weekMoneyA11y', { taken: inr(weekTaken), due: inr(weekDue) })}
+          >
+            <View style={styles.moneyStripIcon}>
+              <Ionicons name="wallet-outline" size={16} color="#1E2C26" />
+            </View>
+            <View style={styles.moneyStripCopy}>
+              <Text style={styles.moneyStripTitle}>{t('owner.weekMoneyTitle')}</Text>
+              <View style={styles.moneyStripTotals}>
+                <Text style={styles.moneyStripTaken}>{t('owner.weekTaken', { amount: inr(weekTaken) })}</Text>
+                <Text style={styles.moneyStripDot}>·</Text>
+                <Text style={[styles.moneyStripDue, weekDue > 0 && styles.moneyStripDueOn]}>
+                  {t('owner.weekDue', { amount: inr(weekDue) })}
+                </Text>
+              </View>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#1E2C26" />
+          </TouchableOpacity>
         ) : null}
 
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 28 }} /> : null}
@@ -949,6 +1030,20 @@ export default function OwnerDeskToday() {
               <Ionicons name="settings-outline" size={18} color="#1E2C26" />
               <Text style={styles.profileMenuText}>{salon?.name ? t('owner.settings') : 'Add your salon'}</Text>
             </TouchableOpacity>
+            {salon?.id ? (
+              <TouchableOpacity
+                style={styles.profileMenuAction}
+                onPress={() => {
+                  setProfileMenuOpen(false);
+                  router.push({ pathname: '/owner/salon', params: { tab: 'reviews' } });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Customer reviews"
+              >
+                <Ionicons name="star-outline" size={18} color="#1E2C26" />
+                <Text style={styles.profileMenuText}>Customer reviews</Text>
+              </TouchableOpacity>
+            ) : null}
             <TouchableOpacity
               style={styles.profileMenuAction}
               onPress={() => {
@@ -1579,6 +1674,60 @@ const styles = StyleSheet.create({
   profileMenuText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   profileMenuTextDanger: { color: '#9C4034', fontFamily: font.semibold, fontSize: 14 },
   statusRow: { flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 8 },
+  reviewsStrip: {
+    marginTop: 2,
+    marginBottom: 10,
+    minHeight: 58,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    backgroundColor: '#FFFEFB',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  reviewsStripIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
+    backgroundColor: '#F4E0C8',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewsStripCopy: { flex: 1, minWidth: 0, gap: 1 },
+  reviewsStripTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  reviewsStripHint: { color: '#5E5952', fontFamily: font.regular, fontSize: 12 },
+  moneyStrip: {
+    marginTop: 0,
+    marginBottom: 10,
+    minHeight: 58,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    backgroundColor: '#D5E6D8',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  moneyStripIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 14,
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  moneyStripCopy: { flex: 1, minWidth: 0, gap: 2 },
+  moneyStripTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  moneyStripTotals: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
+  moneyStripTaken: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 13 },
+  moneyStripDot: { color: '#5E5952', fontFamily: font.medium, fontSize: 13 },
+  moneyStripDue: { color: '#5E5952', fontFamily: font.semibold, fontSize: 13 },
+  moneyStripDueOn: { color: '#9A5724' },
   statusChip: {
     flex: 1,
     minHeight: 48,

@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from datetime import datetime, timedelta
 from app.database import db, parse_object_id
 from app.config import settings
@@ -14,7 +14,7 @@ from app.routers.bookings import (
     release_blocks,
     reserve_blocks,
 )
-from app.routers.salons import DEFAULT_PHOTO
+from app.routers.salons import DEFAULT_PHOTO, public_review, rating_of
 from app.models import QueueCollectBody, RescheduleCreate, SalonCreate, StaffAssign, StaffUpdate, WalkInCreate
 from app.timeutil import IST, block_starts, iso_z, utcnow, week_hours
 from app.timeutil import to_ist
@@ -29,6 +29,7 @@ async def owner_me(owner=Depends(get_current_owner)):
     if owner.get("salon_id"):
         found = await db.salons.find_one({"_id": parse_object_id(owner["salon_id"])})
         if found:
+            rating, review_count = rating_of(found)
             salon = {
                 "id": str(found["_id"]),
                 "name": found.get("name"),
@@ -62,12 +63,31 @@ async def owner_me(owner=Depends(get_current_owner)):
                     else settings.NOTIFY_LEAVE_AHEAD_MIN
                 ),
                 "default_service_id": found.get("default_service_id"),
+                "rating": rating,
+                "review_count": review_count,
             }
     return {
         "name": owner.get("name"),
         "email": owner.get("email"),
         "is_admin": bool(owner.get("is_admin")),
         "salon": salon,
+    }
+
+
+@router.get("/owner/reviews")
+async def owner_reviews(limit: int = Query(50, ge=1, le=100), owner=Depends(get_current_owner)):
+    if not owner.get("salon_id"):
+        raise HTTPException(404, "Add your salon first")
+    salon = await db.salons.find_one({"_id": parse_object_id(owner["salon_id"])})
+    if not salon:
+        raise HTTPException(404, "Salon not found")
+    rating, review_count = rating_of(salon)
+    cursor = db.reviews.find({"salon_id": str(salon["_id"])}).sort("created_at", -1)
+    docs = await cursor.to_list(limit)
+    return {
+        "rating": rating,
+        "review_count": review_count,
+        "reviews": [public_review(doc) for doc in docs],
     }
 
 
