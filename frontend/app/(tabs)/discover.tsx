@@ -115,11 +115,12 @@ export default function Discover() {
     ].join(' ').toLowerCase();
     return searchable.includes(needle);
   }).slice().sort((a, b) => {
-    // API already sorts; keep a stable client re-sort after Saved/search filters.
+    // Match backend discover_sort_key so Saved/search filters keep the chosen order.
     if (sortMode === 'rated') {
-      const ar = typeof a.rating === 'number' ? a.rating : -1;
-      const br = typeof b.rating === 'number' ? b.rating : -1;
-      if (ar !== br) return br - ar;
+      const aRated = typeof a.rating === 'number';
+      const bRated = typeof b.rating === 'number';
+      if (aRated !== bRated) return aRated ? -1 : 1;
+      if (aRated && bRated && a.rating !== b.rating) return b.rating - a.rating;
       const ac = Number(a.review_count) || 0;
       const bc = Number(b.review_count) || 0;
       if (ac !== bc) return bc - ac;
@@ -127,12 +128,12 @@ export default function Discover() {
     }
     const aw = (a.wait || {}) as WaitInfo;
     const bw = (b.wait || {}) as WaitInfo;
-    const aJoin = aw.accept_joins ? 0 : 1;
-    const bJoin = bw.accept_joins ? 0 : 1;
-    if (aJoin !== bJoin) return aJoin - bJoin;
     const ad = Number(a.distance_km) || 0;
     const bd = Number(b.distance_km) || 0;
     if (ad !== bd) return ad - bd;
+    const aJoin = aw.accept_joins ? 0 : 1;
+    const bJoin = bw.accept_joins ? 0 : 1;
+    if (aJoin !== bJoin) return aJoin - bJoin;
     const aWait = typeof aw.wait_min === 'number' ? aw.wait_min : 10_000;
     const bWait = typeof bw.wait_min === 'number' ? bw.wait_min : 10_000;
     return aWait - bWait;

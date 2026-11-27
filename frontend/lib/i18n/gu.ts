@@ -27,7 +27,7 @@ const gu: Dict = {
   'discover.aroundYou': 'તમારી આસપાસ',
   'discover.bestRated': 'શ્રેષ્ઠ રેટેડ',
   'discover.sortBy': 'ક્રમ',
-  'discover.sortNear': 'નજીક',
+  'discover.sortNear': 'સૌથી નજીક',
   'discover.sortRated': 'શ્રેષ્ઠ રેટેડ',
   'discover.saved': 'સેવ કરેલા સલૂન',
   'discover.places': '{n} જગ્યા',

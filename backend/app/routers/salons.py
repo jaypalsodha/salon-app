@@ -86,25 +86,27 @@ async def list_salons(
         card["live_status"] = (wait or {}).get("live_status") or live_status_of(salon, now)
         results.append(card)
 
-    mode = (sort or "near").strip().lower()
-    if mode in {"rating", "rated", "best"}:
-        # Highest rating first, then more reviews, then nearer.
-        def sort_key(item):
-            rating = item.get("rating")
-            rating_rank = -float(rating) if isinstance(rating, (int, float)) else 1.0
-            count_rank = -(item.get("review_count") or 0)
-            return (rating_rank, count_rank, item.get("distance_km") or 0)
-    else:
-        # Accepting joins first, then nearer, then shorter wait
-        def sort_key(item):
-            wait = item.get("wait") or {}
-            accepting = 0 if wait.get("accept_joins") else 1
-            wait_min = wait.get("wait_min")
-            wait_rank = wait_min if isinstance(wait_min, (int, float)) else 10_000
-            return (accepting, item.get("distance_km") or 0, wait_rank)
-
-    results.sort(key=sort_key)
+    results.sort(key=lambda item: discover_sort_key(item, sort))
     return results
+
+
+def discover_sort_key(item: dict, sort: str | None = "near"):
+    """Stable Discover ordering for Near vs Best rated."""
+    mode = (sort or "near").strip().lower()
+    distance = item.get("distance_km") or 0
+    wait = item.get("wait") or {}
+    accepting = 0 if wait.get("accept_joins") else 1
+    wait_min = wait.get("wait_min")
+    wait_rank = wait_min if isinstance(wait_min, (int, float)) else 10_000
+    if mode in {"rating", "rated", "best"}:
+        # Rated salons first (highest stars, then more reviews), then nearer.
+        rating = item.get("rating")
+        has_rating = 0 if isinstance(rating, (int, float)) else 1
+        rating_rank = -float(rating) if isinstance(rating, (int, float)) else 0.0
+        count_rank = -(item.get("review_count") or 0)
+        return (has_rating, rating_rank, count_rank, distance)
+    # Nearest: distance first, then accepting joins, then shorter wait.
+    return (distance, accepting, wait_rank)
 
 
 def public_review(doc: dict) -> dict:

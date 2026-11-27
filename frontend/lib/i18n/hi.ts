@@ -27,7 +27,7 @@ const hi: Dict = {
   'discover.aroundYou': 'आपके आसपास',
   'discover.bestRated': 'बेस्ट रेटेड',
   'discover.sortBy': 'क्रम',
-  'discover.sortNear': 'पास में',
+  'discover.sortNear': 'सबसे पास',
   'discover.sortRated': 'बेस्ट रेटेड',
   'discover.saved': 'सेव किए सलून',
   'discover.places': '{n} जगहें',

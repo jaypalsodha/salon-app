@@ -27,7 +27,7 @@ const en: Dict = {
   'discover.aroundYou': 'Around you',
   'discover.bestRated': 'Best rated',
   'discover.sortBy': 'Sort',
-  'discover.sortNear': 'Near me',
+  'discover.sortNear': 'Nearest',
   'discover.sortRated': 'Best rated',
   'discover.saved': 'Your saved salons',
   'discover.places': '{n} places',
