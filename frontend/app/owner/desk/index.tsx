@@ -78,62 +78,54 @@ type QueuePayload = {
 
 const POLL_MS = 12000;
 
-/** Compact floor strip: lead “Chair N” + quiet seat dots (mine / busy / free). */
-function ChairSeatRow({
+/** Full-width single-row seat track (mine / busy / free). Never wraps beside price. */
+function ChairSeatTrack({
   chairCount,
   activeChair,
   busyChairs,
   label,
-  lead,
 }: {
   chairCount: number;
   activeChair?: number | null;
   busyChairs: Set<number>;
   label: string;
-  lead: string;
 }) {
   const seats = Math.min(20, Math.max(1, chairCount));
   const active = activeChair != null ? Number(activeChair) : null;
   return (
     <View
-      style={styles.seatStrip}
+      style={styles.seatTrack}
       accessible
       accessibilityRole="text"
       accessibilityLabel={label}
     >
-      <View style={styles.seatStripLead}>
-        <Ionicons name="cut-outline" size={12} color="#1E2C26" />
-        <Text style={styles.seatStripLeadText} numberOfLines={1}>{lead}</Text>
-      </View>
-      <View style={styles.seatStripDivider} />
-      <View style={styles.seatStripDots}>
-        {Array.from({ length: seats }, (_, i) => {
-          const n = i + 1;
-          const mine = active != null && n === active;
-          const busy = !mine && busyChairs.has(n);
-          return (
-            <View
-              key={n}
+      {Array.from({ length: seats }, (_, i) => {
+        const n = i + 1;
+        const mine = active != null && n === active;
+        const busy = !mine && busyChairs.has(n);
+        return (
+          <View
+            key={n}
+            style={[
+              styles.seatDot,
+              mine && styles.seatDotMine,
+              busy && styles.seatDotBusy,
+              !mine && !busy && styles.seatDotFree,
+            ]}
+          >
+            <Text
               style={[
-                styles.seatDot,
-                mine && styles.seatDotMine,
-                busy && styles.seatDotBusy,
-                !mine && !busy && styles.seatDotFree,
+                styles.seatDotNum,
+                mine && styles.seatDotNumMine,
+                busy && styles.seatDotNumBusy,
+                !mine && !busy && styles.seatDotNumFree,
               ]}
             >
-              <Text
-                style={[
-                  styles.seatDotNum,
-                  mine && styles.seatDotNumMine,
-                  busy && styles.seatDotNumBusy,
-                ]}
-              >
-                {n}
-              </Text>
-            </View>
-          );
-        })}
-      </View>
+              {n}
+            </Text>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -819,28 +811,14 @@ export default function OwnerDeskToday() {
                     </View>
                   ) : null}
                   {entry.status === 'in_service' ? (
-                    chairCount > 1 ? (
-                      <ChairSeatRow
-                        chairCount={chairCount}
-                        activeChair={entry.chair_no}
-                        busyChairs={busyChairs}
-                        lead={
-                          entry.chair_no
-                            ? t('owner.chairN', { n: entry.chair_no })
-                            : t('owner.inChair')
-                        }
-                        label={
-                          entry.chair_no
-                            ? t('owner.chairInService', { n: entry.chair_no })
-                            : t('owner.inChair')
-                        }
-                      />
-                    ) : (
-                      <View style={styles.inChairPill}>
-                        <Ionicons name="cut-outline" size={12} color="#1E2C26" />
-                        <Text style={styles.inChairPillText}>{t('owner.inChair')}</Text>
-                      </View>
-                    )
+                    <View style={styles.inChairPill}>
+                      <Ionicons name="cut-outline" size={12} color="#1E2C26" />
+                      <Text style={styles.inChairPillText} numberOfLines={1}>
+                        {chairCount > 1 && entry.chair_no
+                          ? t('owner.chairN', { n: entry.chair_no })
+                          : t('owner.inChair')}
+                      </Text>
+                    </View>
                   ) : (
                     <Text style={[styles.cardLabel, isNext && styles.cardLabelNext]}>
                       {entry.status === 'waiting' ? waitingLabel : entry.status}
@@ -849,6 +827,18 @@ export default function OwnerDeskToday() {
                 </View>
                 <Text style={styles.cardPrice}>{amount}</Text>
               </View>
+              {entry.status === 'in_service' && chairCount > 1 ? (
+                <ChairSeatTrack
+                  chairCount={chairCount}
+                  activeChair={entry.chair_no}
+                  busyChairs={busyChairs}
+                  label={
+                    entry.chair_no
+                      ? t('owner.chairInService', { n: entry.chair_no })
+                      : t('owner.inChair')
+                  }
+                />
+              ) : null}
               <Text style={styles.cardName}>{entry.customer_name}</Text>
               {entry.reference ? (
                 <Text style={styles.cardRef}>{t('owner.ref', { ref: entry.reference })}</Text>
@@ -1898,76 +1888,56 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     paddingHorizontal: 10,
     paddingVertical: 5,
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   inChairPillText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.2 },
-  seatStrip: {
+  seatTrack: {
+    marginTop: 8,
+    marginBottom: 2,
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    flexShrink: 1,
-    maxWidth: '82%',
-    minWidth: 0,
-    backgroundColor: '#DCE9DF',
-    borderRadius: 999,
-    paddingLeft: 10,
-    paddingRight: 8,
-    paddingVertical: 5,
-  },
-  seatStripLead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 1,
-    minWidth: 0,
-  },
-  seatStripLeadText: {
-    color: '#1E2C26',
-    fontFamily: font.bold,
-    fontSize: 11,
-    letterSpacing: 0.2,
-  },
-  seatStripDivider: {
-    width: 1,
-    alignSelf: 'stretch',
-    backgroundColor: 'rgba(30,44,38,0.12)',
-    marginVertical: 2,
-  },
-  seatStripDots: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    flexShrink: 1,
-    flexWrap: 'wrap',
+    justifyContent: 'flex-start',
+    flexWrap: 'nowrap',
+    gap: 6,
+    backgroundColor: 'rgba(255,254,251,0.72)',
+    borderWidth: 1,
+    borderColor: '#D5E0D7',
+    borderRadius: 14,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    overflow: 'hidden',
   },
   seatDot: {
-    width: 18,
-    height: 18,
-    borderRadius: 9,
+    width: 26,
+    height: 26,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   seatDotMine: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
     backgroundColor: '#1E2C26',
   },
   seatDotBusy: {
-    backgroundColor: 'rgba(30,44,38,0.22)',
+    backgroundColor: '#C5D4C9',
   },
   seatDotFree: {
-    backgroundColor: 'transparent',
+    backgroundColor: '#FFFEFB',
     borderWidth: 1.5,
-    borderColor: 'rgba(30,44,38,0.28)',
+    borderColor: '#C2B9AC',
   },
   seatDotNum: {
     color: '#5E5952',
     fontFamily: font.bold,
-    fontSize: 9,
+    fontSize: 11,
     letterSpacing: -0.2,
   },
-  seatDotNumMine: { color: '#F7F1E8', fontSize: 10 },
+  seatDotNumMine: { color: '#F7F1E8' },
   seatDotNumBusy: { color: '#1E2C26' },
+  seatDotNumFree: { color: '#8A837A' },
   cardLabel: { color: '#8A837A', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.8, flexShrink: 1 },
   cardLabelNext: { color: '#9A5724' },
   cardPrice: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 16 },
