@@ -1200,7 +1200,9 @@ export default function OwnerDeskToday() {
             ]}
           >
             <View style={styles.sheetHead}>
-              <Text style={styles.sheetTitle}>{t('owner.walkSheet')}</Text>
+              <View style={styles.sheetHeadText}>
+                <Text style={styles.sheetTitle}>{t('owner.walkSheet')}</Text>
+              </View>
               <TouchableOpacity
                 style={styles.sheetX}
                 onPress={dismissWalkIn}
@@ -1504,7 +1506,7 @@ export default function OwnerDeskToday() {
           />
           <View style={[styles.sheet, { paddingBottom: Math.max(16, insets.bottom + 8) }]}>
             <View style={styles.sheetHead}>
-              <View style={{ flex: 1, minWidth: 0 }}>
+              <View style={styles.sheetHeadText}>
                 <Text style={styles.sheetTitle} numberOfLines={1}>
                   {moreEntry ? moreEntry.customer_name : t('owner.more')}
                 </Text>
@@ -1564,9 +1566,11 @@ export default function OwnerDeskToday() {
                         color={meta.tone === 'danger' ? '#9C4034' : '#1E2C26'}
                       />
                     </View>
-                    <Text style={[styles.moreRowText, meta.tone === 'danger' && styles.moreRowTextDanger]}>
-                      {meta.label}
-                    </Text>
+                    <View style={styles.moreRowLabel}>
+                      <Text style={[styles.moreRowText, meta.tone === 'danger' && styles.moreRowTextDanger]}>
+                        {meta.label}
+                      </Text>
+                    </View>
                     <Ionicons name="chevron-forward" size={18} color="#8A837A" />
                   </TouchableOpacity>
                 );
@@ -1944,7 +1948,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   moreRowIconDanger: { backgroundColor: '#F0E0DC' },
-  moreRowText: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },
+  moreRowLabel: { flex: 1, minWidth: 0 },
+  moreRowText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },
   moreRowTextDanger: { color: '#9C4034' },
   primaryBtn: {
     flex: 1,
@@ -2184,6 +2189,7 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 2,
   },
+  sheetHeadText: { flex: 1, minWidth: 0 },
   sheetX: {
     width: 40,
     height: 40,
@@ -2195,8 +2201,8 @@ const styles = StyleSheet.create({
   walkServiceList: { flexGrow: 0, flexShrink: 1, minHeight: 120 },
   walkServiceListContent: { gap: 8, paddingBottom: 4 },
   collectSheetContent: { paddingBottom: 8, gap: 4 },
-  sheetTitle: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 22, flex: 1 },
-  sheetHint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 4 },
+  sheetTitle: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 22, lineHeight: 28 },
+  sheetHint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 4, lineHeight: 20 },
   sheetCancelBtn: {
     flex: 1,
     minHeight: 48,

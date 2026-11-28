@@ -229,13 +229,13 @@ export function shiftMonth(yyyyMm: string, delta: number): string {
   return `${y}-${m}`;
 }
 
-export function monthLabel(yyyyMm: string): string {
+export function monthLabel(yyyyMm: string, opts?: { short?: boolean }): string {
   const [year, month] = yyyyMm.split('-').map(Number);
   if (!year || !month) return yyyyMm;
   const when = new Date(Date.UTC(year, month - 1, 1));
   return new Intl.DateTimeFormat('en-IN', {
     timeZone: 'UTC',
-    month: 'long',
+    month: opts?.short ? 'short' : 'long',
     year: 'numeric',
   }).format(when);
 }

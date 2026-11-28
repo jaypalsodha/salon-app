@@ -90,7 +90,7 @@ export default function DayClose() {
   const isDay = range === 'day';
   const isToday = isDay && date === todayDate;
   const isThisMonth = !isDay && monthKey === thisMonth;
-  const activeMonthLabel = monthLabel(monthKey);
+  const activeMonthLabel = monthLabel(monthKey, { short: true });
 
   const load = useCallback(async () => {
     const ticket = ++request.current;
@@ -348,11 +348,16 @@ export default function DayClose() {
             <TouchableOpacity style={styles.dayNav} onPress={() => shiftMonthKey(-1)} accessibilityLabel="Previous month">
               <Ionicons name="chevron-back" size={20} color="#1E2C26" />
             </TouchableOpacity>
-            <View style={[styles.monthBanner, Platform.OS === 'web' && styles.monthBannerWeb]}>
-              <Text style={styles.monthBannerText} numberOfLines={1}>{activeMonthLabel}</Text>
+            <View
+              style={[styles.monthBanner, Platform.OS === 'web' && styles.monthBannerWeb]}
+              accessibilityLabel={monthLabel(monthKey)}
+            >
+              <View style={styles.monthBannerLabel}>
+                <Text style={styles.monthBannerText} numberOfLines={1}>{activeMonthLabel}</Text>
+              </View>
               {Platform.OS === 'web' ? (
                 <>
-                  <Ionicons name="calendar-outline" size={20} color="#1E2C26" />
+                  <Ionicons name="calendar-outline" size={18} color="#1E2C26" style={styles.monthBannerIcon} />
                   <WebMonthInput value={monthKey} max={thisMonth} onChange={changeMonth} />
                 </>
               ) : null}
@@ -747,14 +752,28 @@ const styles = StyleSheet.create({
   exportBtnDisabled: { opacity: 0.55 },
   exportBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   exportBtnTextOn: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
-  monthBanner: { flex: 1, minWidth: 0, minHeight: 44, marginRight: 6, borderRadius: 14, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 14, justifyContent: 'center', overflow: 'hidden' },
-  monthBannerWeb: { position: 'relative', flexDirection: 'row', alignItems: 'center', gap: 8 },
-  monthBannerText: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  monthBanner: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    marginRight: 6,
+    borderRadius: 14,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    paddingHorizontal: 12,
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  monthBannerWeb: { position: 'relative', flexDirection: 'row', alignItems: 'center', gap: 6 },
+  monthBannerLabel: { flex: 1, minWidth: 0 },
+  monthBannerText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15, lineHeight: 20 },
+  monthBannerIcon: { flexShrink: 0 },
   dayNav: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', alignItems: 'center', justifyContent: 'center', marginRight: 6 },
   dayNavDisabled: { opacity: 0.45 },
   datePicker: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  todayButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 12, marginLeft: 8, borderRadius: 12, backgroundColor: '#D5E6D8' },
-  todayButtonText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  todayButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, marginLeft: 6, borderRadius: 12, backgroundColor: '#D5E6D8', flexShrink: 0 },
+  todayButtonText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
   poster: { marginTop: 16, backgroundColor: '#1E2C26', borderRadius: 28, padding: 22 },
   posterLabel: { color: '#D5E6D8', fontFamily: font.bold, fontSize: 13, letterSpacing: 0.8 },
   posterAmount: { marginTop: 8, color: '#F7F1E8', fontFamily: font.extrabold, fontSize: 44, letterSpacing: -1.2 },
