@@ -14,7 +14,8 @@ from app.routers.bookings import (
     release_blocks,
     reserve_blocks,
 )
-from app.routers.salons import DEFAULT_PHOTO, public_review, rating_of
+from app.routers.salons import public_review, rating_of
+from app.salon_photos import photo_for_index
 from app.models import QueueCollectBody, RescheduleCreate, SalonCreate, StaffAssign, StaffUpdate, WalkInCreate
 from app.timeutil import IST, block_starts, iso_z, utcnow, week_hours
 from app.timeutil import to_ist
@@ -117,7 +118,9 @@ async def update_salon(data: SalonCreate, owner=Depends(get_current_owner)):
     salon_data["owner_id"] = str(owner["_id"])
     salon_data["is_demo"] = bool(owner.get("is_demo", False))
     if not salon_data.get("photo_url"):
-        salon_data["photo_url"] = DEFAULT_PHOTO
+        # Pick a stock photo so new listings do not all share the same default.
+        count = await db.salons.count_documents({})
+        salon_data["photo_url"] = photo_for_index(count)
 
     if owner.get("salon_id"):
         existing = await db.salons.find_one({"_id": parse_object_id(owner["salon_id"])})

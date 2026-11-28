@@ -1,5 +1,5 @@
-import { View, Text, StyleSheet, Animated, TouchableOpacity, Image, ActivityIndicator, TextInput, RefreshControl, type LayoutChangeEvent } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { View, Text, StyleSheet, Animated, TouchableOpacity, Image, ActivityIndicator, TextInput, RefreshControl, Platform, type LayoutChangeEvent } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'expo-router';
 import * as Location from 'expo-location';
@@ -22,6 +22,7 @@ type DiscoverSort = 'near' | 'rated';
 export default function Discover() {
   const router = useRouter();
   const { t } = useLocale();
+  const insets = useSafeAreaInsets();
   const [salons, setSalons] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -33,7 +34,7 @@ export default function Discover() {
   const [located, setLocated] = useState(false);
   const [locating, setLocating] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const [brandHeight, setBrandHeight] = useState(1);
+  const [brandHeight, setBrandHeight] = useState(72);
   const [toolsHeight, setToolsHeight] = useState(140);
   const scrollY = useRef(new Animated.Value(0)).current;
 
@@ -211,13 +212,29 @@ export default function Discover() {
   );
 
   return (
-    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+    <View
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
+      {/* Shell shares one top origin for ScrollView content and the absolute
+          tools dock (below the status-bar inset). iOS must not also add a
+          ScrollView safe-area content inset or the dock covers Spalon / For salons. */}
+      <View style={styles.shell}>
       <Animated.ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
         keyboardShouldPersistTaps="handled"
         scrollEventThrottle={16}
         onScroll={onScroll}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        contentInset={Platform.OS === 'ios' ? { top: 0, left: 0, right: 0, bottom: 0 } : undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
         <View style={styles.header} onLayout={onBrandLayout}>
@@ -359,7 +376,11 @@ export default function Discover() {
           <LegalFooter />
         </View>
       </Animated.ScrollView>
-      <Animated.View style={[styles.toolsDock, { top: toolsTop }]} onLayout={onToolsLayout}>
+      <Animated.View
+        style={[styles.toolsDock, { top: toolsTop }]}
+        onLayout={onToolsLayout}
+        pointerEvents="box-none"
+      >
         <View style={styles.tools}>
           <View style={styles.searchRow}>
             <View style={styles.searchWrap}>
@@ -421,17 +442,19 @@ export default function Discover() {
           </View>
         </View>
       </Animated.View>
-    </SafeAreaView>
+      </View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 2, paddingBottom: 4, alignItems: 'center', gap: 12 },
+  shell: { flex: 1, position: 'relative' },
+  header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, alignItems: 'flex-start', gap: 12 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   wordmark: { fontSize: 24, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
-  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 2 },
-  headerRight: { alignItems: 'flex-end', gap: 8, flexShrink: 0 },
+  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 2, paddingRight: 4 },
+  headerRight: { alignItems: 'flex-end', gap: 8, flexShrink: 0, paddingTop: 4 },
   forSalons: {
     flexDirection: 'row',
     alignItems: 'center',

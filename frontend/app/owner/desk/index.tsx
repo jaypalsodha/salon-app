@@ -13,7 +13,7 @@ import { Banner } from '../../../components/Banner';
 import { ChipRow } from '../../../components/ChipRow';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { ScreenHeader } from '../../../components/ScreenHeader';
-import { bookingsInIstWeek, buildDayReport, inr, istMonthString, istWeekBounds } from '../../../lib/ownerDesk';
+import { inr } from '../../../lib/ownerDesk';
 import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../../lib/time';
 
 function dialablePhone(phone?: string | null): string | null {
@@ -91,9 +91,7 @@ export default function OwnerDeskToday() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busyId, setBusyId] = useState('');
-  const [weekTaken, setWeekTaken] = useState(0);
-  const [weekDue, setWeekDue] = useState(0);
-  const [weekLoaded, setWeekLoaded] = useState(false);
+
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [walkOpen, setWalkOpen] = useState(false);
   const [walkName, setWalkName] = useState('');
@@ -175,35 +173,13 @@ export default function OwnerDeskToday() {
     setLoading(false);
   }, [router, t]);
 
-  const loadWeekMoney = useCallback(async () => {
-    const { token, headers } = await bearer('owner_token');
-    if (!token) return;
-    const weekStartMonth = istWeekBounds().start.slice(0, 7);
-    const thisMonth = istMonthString();
-    const months = weekStartMonth === thisMonth ? [thisMonth] : [weekStartMonth, thisMonth];
-    const chunks = await Promise.all(
-      months.map((month) => api<any[]>(`/api/owner/bookings?month=${month}`, { headers })),
-    );
-    if (chunks.some((res) => !res.ok || !Array.isArray(res.data))) {
-      setWeekLoaded(true);
-      return;
-    }
-    const merged = chunks.flatMap((res) => res.data as any[]);
-    const weekBookings = bookingsInIstWeek(merged);
-    const report = buildDayReport(weekBookings);
-    setWeekTaken(report.taken);
-    setWeekDue(report.stillDue);
-    setWeekLoaded(true);
-  }, []);
-
   useFocusEffect(
     useCallback(() => {
       setLoading(true);
       void load();
-      void loadWeekMoney();
       const timer = setInterval(() => { void load(); }, POLL_MS);
       return () => clearInterval(timer);
-    }, [load, loadWeekMoney]),
+    }, [load]),
   );
 
   useEffect(() => {
@@ -241,7 +217,6 @@ export default function OwnerDeskToday() {
     }
     setNotice(okMessage);
     await load();
-    void loadWeekMoney();
   };
 
   const availableStaff = (data?.salon?.staff || []).filter((person) => person.id && !person.on_leave);
@@ -355,7 +330,6 @@ export default function OwnerDeskToday() {
     setCollectEntry(null);
     setNotice('Money recorded');
     await load();
-    void loadWeekMoney();
   };
 
   const dismissWalkIn = () => {
@@ -681,30 +655,6 @@ export default function OwnerDeskToday() {
               );
             })}
           </View>
-        ) : null}
-
-        {salon?.id && weekLoaded ? (
-          <TouchableOpacity
-            style={styles.moneyStrip}
-            onPress={() => router.push('/owner/desk/day-close')}
-            accessibilityRole="button"
-            accessibilityLabel={t('owner.weekMoneyA11y', { taken: inr(weekTaken), due: inr(weekDue) })}
-          >
-            <View style={styles.moneyStripIcon}>
-              <Ionicons name="wallet-outline" size={16} color="#1E2C26" />
-            </View>
-            <View style={styles.moneyStripCopy}>
-              <Text style={styles.moneyStripTitle}>{t('owner.weekMoneyTitle')}</Text>
-              <View style={styles.moneyStripTotals}>
-                <Text style={styles.moneyStripTaken}>{t('owner.weekTaken', { amount: inr(weekTaken) })}</Text>
-                <Text style={styles.moneyStripDot}>·</Text>
-                <Text style={[styles.moneyStripDue, weekDue > 0 && styles.moneyStripDueOn]}>
-                  {t('owner.weekDue', { amount: inr(weekDue) })}
-                </Text>
-              </View>
-            </View>
-            <Ionicons name="chevron-forward" size={18} color="#1E2C26" />
-          </TouchableOpacity>
         ) : null}
 
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 28 }} /> : null}
@@ -1761,35 +1711,6 @@ const styles = StyleSheet.create({
   profileMenuText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   profileMenuTextDanger: { color: '#9C4034', fontFamily: font.semibold, fontSize: 14 },
   statusRow: { flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 8 },
-  moneyStrip: {
-    marginTop: 0,
-    marginBottom: 10,
-    minHeight: 58,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E8E0D3',
-    backgroundColor: '#D5E6D8',
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  moneyStripIcon: {
-    width: 36,
-    height: 36,
-    borderRadius: 14,
-    backgroundColor: '#FFFEFB',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  moneyStripCopy: { flex: 1, minWidth: 0, gap: 2 },
-  moneyStripTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
-  moneyStripTotals: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6 },
-  moneyStripTaken: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 13 },
-  moneyStripDot: { color: '#5E5952', fontFamily: font.medium, fontSize: 13 },
-  moneyStripDue: { color: '#5E5952', fontFamily: font.semibold, fontSize: 13 },
-  moneyStripDueOn: { color: '#9A5724' },
   statusChip: {
     flex: 1,
     minHeight: 48,

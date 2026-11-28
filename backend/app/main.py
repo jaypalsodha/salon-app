@@ -30,6 +30,7 @@ async def startup():
         await seed_listed_salons(GUJARAT_SALONS, 17, "Gujarat")
         await refresh_published_pins()
         await refresh_mascot_sunday()
+    await refresh_salon_photos()
     if hasattr(db, "save"):
         db.save()
     asyncio.create_task(expire_holds_loop())
@@ -103,19 +104,10 @@ async def seed_demo_salons():
     if await db.salons.count_documents({"is_demo": True}) > 0:
         return
     from app.routers.auth import hash_password
+    from app.salon_photos import photo_for_index
     logger.info("Seeding 8 demo salons...")
     areas = ["Indiranagar", "Koramangala", "Domlur", "HSR Layout", "Frazer Town", "Jayanagar", "Vimanapura", "Indiranagar"]
     names = ["The Green Chair", "Luxe Locks", "Urban Trim", "Botanica Salon", "Strand Studio", "Mirror Mirror", "Cut & Craft", "Silk & Shears"]
-    photos = [
-        "https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1521590832167-7bcbfaa6381f?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1562322140-8baeececf3df?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1633681926022-84c23e8cb2d6?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1605497788044-5a32c7078486?auto=format&fit=crop&w=800&q=80",
-    ]
     ratings = [(46, 12), (49, 28), (42, 9), (0, 0), (47, 16), (50, 34), (44, 7), (48, 21)]
     password_hash = hash_password(settings.DEMO_OWNER_PASSWORD)
     for i, (name, area) in enumerate(zip(names, areas)):
@@ -139,7 +131,7 @@ async def seed_demo_salons():
             "chairs": 2 + (i % 7),
             "open_time": "10:00",
             "close_time": "20:00",
-            "photo_url": photos[i],
+            "photo_url": photo_for_index(i),
             "services": [
                 {"id": "haircut", "name": "Haircut", "category": "Haircut", "price_inr": 400 + i * 50, "duration_min": 30},
                 {"id": "beard", "name": "Beard Trim", "category": "Beard", "price_inr": 200, "duration_min": 20},
@@ -307,16 +299,7 @@ async def seed_listed_salons(rows, email_start: int, label: str):
     if not missing:
         return
     from app.routers.auth import hash_password
-    photos = [
-        "https://images.unsplash.com/photo-1560066984-138dadb4c035?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1521590832167-7bcbfaa6381f?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1503951914875-452162b0f3f1?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1562322140-8baeececf3df?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1522337360788-8b13dee7a37e?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1633681926022-84c23e8cb2d6?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1595476108010-b4d1f102b1b1?auto=format&fit=crop&w=800&q=80",
-        "https://images.unsplash.com/photo-1605497788044-5a32c7078486?auto=format&fit=crop&w=800&q=80",
-    ]
+    from app.salon_photos import photo_for_index
     password_hash = hash_password(settings.DEMO_OWNER_PASSWORD)
     for row in missing:
         index = rows.index(row)
@@ -346,7 +329,7 @@ async def seed_listed_salons(rows, email_start: int, label: str):
             "chairs": row["chairs"],
             "open_time": row["open_time"],
             "close_time": row["close_time"],
-            "photo_url": photos[index % len(photos)],
+            "photo_url": photo_for_index(email_start + index),
             "services": row["services"],
             "rating_sum": row["rating_sum"],
             "rating_count": row["rating_count"],
@@ -356,6 +339,38 @@ async def seed_listed_salons(rows, email_start: int, label: str):
         if not owner.get("salon_id"):
             await db.owners.update_one({"_id": owner_id}, {"$set": {"salon_id": salon_id}})
     logger.info("Seeded %s %s salons", len(missing), label)
+
+
+async def refresh_salon_photos():
+    """Give each salon a distinct stock photo so Discover cards look different.
+
+    Custom (non-stock) photo_url values are left alone. Stock/default/empty
+    photos are reassigned when blanks or duplicates would make cards look alike.
+    """
+    from app.salon_photos import is_stock_or_empty, photo_for_index
+    salons = await db.salons.find({}).to_list(None)
+    if not salons:
+        return
+    salons.sort(key=lambda row: ((row.get("name") or "").lower(), str(row.get("_id"))))
+    stock_rows = [row for row in salons if is_stock_or_empty(row.get("photo_url"))]
+    if not stock_rows:
+        return
+    urls = [row.get("photo_url") or "" for row in stock_rows]
+    unique_nonempty = {url for url in urls if url}
+    has_blank = any(not url for url in urls)
+    has_collision = len(stock_rows) > 1 and len(unique_nonempty) < len([url for url in urls if url])
+    same_single_photo = len(stock_rows) > 1 and len(unique_nonempty) <= 1
+    if not (has_blank or has_collision or same_single_photo):
+        return
+    updated = 0
+    for index, row in enumerate(stock_rows):
+        url = photo_for_index(index)
+        if row.get("photo_url") == url:
+            continue
+        await db.salons.update_one({"_id": row["_id"]}, {"$set": {"photo_url": url}})
+        updated += 1
+    if updated:
+        logger.info("Assigned distinct stock photos to %s salons", updated)
 
 
 async def refresh_published_pins():

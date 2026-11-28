@@ -742,7 +742,7 @@ export default function SalonDetail() {
 
           <Banner message={error} />
           {!canBook ? (
-            <Text style={styles.bookingNotice}>Bookings will be available once verified customer sign-in is set up.</Text>
+            <Text style={styles.bookingNotice}>{t('salon.bookingNeedsSignIn')}</Text>
           ) : null}
 
           {canBook ? (

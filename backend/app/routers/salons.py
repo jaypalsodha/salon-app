@@ -5,11 +5,10 @@ from datetime import datetime, timedelta
 from app.timeutil import IST, as_utc_naive, current_slot_start, hours_on, is_open_at, iso_z, opens_label, to_ist, utcnow, week_hours
 from app.staffing import available_capacity
 from app.queue_service import live_status_of, public_salon_queue_summary, wait_for_salon
+from app.salon_photos import DEFAULT_PHOTO
 from math import radians, cos, sin, asin, sqrt
 
 router = APIRouter()
-
-DEFAULT_PHOTO = "https://images.unsplash.com/photo-1560066984-138dadb4c035?w=800"
 
 
 def haversine(lat1, lon1, lat2, lon2):

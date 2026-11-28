@@ -178,27 +178,6 @@ export function istMonthString(date: Date = new Date()): string {
   }).format(date);
 }
 
-/** Monday–Sunday IST week containing `when` (default now). Dates are YYYY-MM-DD. */
-export function istWeekBounds(when: Date = new Date()): { start: string; endExclusive: string } {
-  const today = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).format(when);
-  const [y, m, d] = today.split('-').map(Number);
-  // Use noon UTC so weekday math stays on the IST calendar day.
-  const anchor = new Date(Date.UTC(y, (m || 1) - 1, d || 1, 12, 0, 0));
-  const weekday = anchor.getUTCDay(); // 0 Sun … 6 Sat
-  const daysFromMonday = (weekday + 6) % 7;
-  const monday = new Date(anchor);
-  monday.setUTCDate(monday.getUTCDate() - daysFromMonday);
-  const nextMonday = new Date(monday);
-  nextMonday.setUTCDate(nextMonday.getUTCDate() + 7);
-  const iso = (value: Date) => value.toISOString().slice(0, 10);
-  return { start: iso(monday), endExclusive: iso(nextMonday) };
-}
-
 export function bookingIstDate(booking: { start_at?: string }): string | null {
   if (!booking.start_at) return null;
   const when = new Date(booking.start_at);
@@ -209,14 +188,6 @@ export function bookingIstDate(booking: { start_at?: string }): string | null {
     month: '2-digit',
     day: '2-digit',
   }).format(when);
-}
-
-export function bookingsInIstWeek(bookings: any[], when: Date = new Date()) {
-  const { start, endExclusive } = istWeekBounds(when);
-  return bookings.filter((booking) => {
-    const day = bookingIstDate(booking);
-    return Boolean(day && day >= start && day < endExclusive);
-  });
 }
 
 export function shiftMonth(yyyyMm: string, delta: number): string {

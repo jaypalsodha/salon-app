@@ -1,6 +1,6 @@
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, RefreshControl, ActivityIndicator, TextInput, Keyboard, Platform, InputAccessoryView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -15,6 +15,7 @@ import { SalonMark } from '../../components/SalonMark';
 
 export default function Bookings() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const [bookings, setBookings] = useState<any[]>([]);
   const [queueEntries, setQueueEntries] = useState<any[]>([]);
   const [error, setError] = useState('');
@@ -193,15 +194,27 @@ export default function Bookings() {
   });
 
   return (
-    <SafeAreaView style={styles.container}>
+    <View
+      style={[
+        styles.container,
+        {
+          paddingTop: insets.top,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+        },
+      ]}
+    >
       <ScrollView
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.listContent}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        contentInset={Platform.OS === 'ios' ? { top: 0, left: 0, right: 0, bottom: 0 } : undefined}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
         <View style={styles.heading}>
-          <SalonMark size={38} />
-          <View>
+          <SalonMark size={34} />
+          <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.kicker}>YOUR VISITS</Text>
             <Text style={styles.title}>My bookings</Text>
           </View>
@@ -223,9 +236,9 @@ export default function Bookings() {
           </View>
         ) : null}
         <Banner message={error} />
-        {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 24 }} /> : null}
+        {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 16 }} /> : null}
         {!loading && signedIn && queueEntries.length > 0 ? (
-          <View style={{ marginBottom: 8 }}>
+          <View style={{ marginBottom: 4 }}>
             {queueEntries.map((entry) => (
               <TouchableOpacity
                 key={entry.id}
@@ -252,90 +265,95 @@ export default function Bookings() {
         {!loading && !signedIn ? (
           !(guestBookingEnabled || otpAuthEnabled) ? (
             <View style={styles.emptyWrap}>
-              <Ionicons name="shield-checkmark-outline" size={48} color="#8A837A" />
-              <Text style={styles.emptyTitle}>Verified sign-in is coming soon</Text>
-              <Text style={styles.empty}>Booking history will be available after customer phone verification is configured.</Text>
+              <Ionicons name="shield-checkmark-outline" size={40} color="#8A837A" />
+              <Text style={styles.emptyTitle}>Phone verification required</Text>
+              <Text style={styles.empty}>
+                Booking history needs customer phone verification on this server. You can still browse salons on Discover.
+              </Text>
+              <TouchableOpacity style={styles.btn} onPress={() => router.push('/discover')} accessibilityRole="button">
+                <Text style={styles.btnText}>Browse salons</Text>
+              </TouchableOpacity>
             </View>
           ) : (
-          <View>
-            <View style={styles.emptyWrap}>
-              <Ionicons name="person-circle-outline" size={56} color="#8A837A" />
-              <Text style={styles.emptyTitle}>See your bookings</Text>
-              <Text style={styles.empty}>
-                {otpAuthEnabled
-                  ? 'Verify the same mobile number you used to join or book.'
-                  : 'Use the same name and mobile number you booked with.'}
-              </Text>
+            <View style={styles.signInCard}>
+              <View style={styles.signInHead}>
+                <Ionicons name="person-circle-outline" size={40} color="#8A837A" />
+                <Text style={styles.emptyTitle}>See your bookings</Text>
+                <Text style={styles.empty}>
+                  {otpAuthEnabled
+                    ? 'Verify the same mobile number you used to join or book.'
+                    : 'Use the same name and mobile number you booked with.'}
+                </Text>
+              </View>
+              <Text style={styles.field}>Name</Text>
+              <TextInput
+                style={styles.input}
+                placeholder="Your name"
+                placeholderTextColor="#8A837A"
+                value={name}
+                onChangeText={setName}
+                returnKeyType="next"
+                blurOnSubmit={false}
+                onSubmitEditing={() => phoneRef.current?.focus()}
+                accessibilityLabel="Your name"
+              />
+              <Text style={styles.field}>Mobile number</Text>
+              <TextInput
+                ref={phoneRef}
+                style={styles.input}
+                placeholder="10-digit number"
+                placeholderTextColor="#8A837A"
+                value={phone}
+                onChangeText={(value) => { setPhone(value); setOtpSent(false); setDevCodeHint(''); }}
+                keyboardType="number-pad"
+                inputMode="numeric"
+                maxLength={10}
+                inputAccessoryViewID={Platform.OS === 'ios' ? phoneAccessoryId : undefined}
+                accessibilityLabel="Mobile number"
+              />
+              {otpAuthEnabled && otpSent ? (
+                <>
+                  <Text style={styles.field}>SMS code</Text>
+                  <TextInput
+                    style={styles.input}
+                    placeholder="6-digit code"
+                    placeholderTextColor="#8A837A"
+                    value={otpCode}
+                    onChangeText={setOtpCode}
+                    keyboardType="number-pad"
+                    inputMode="numeric"
+                    maxLength={8}
+                    accessibilityLabel="SMS code"
+                  />
+                  {devCodeHint ? <Text style={styles.devHint}>Local test code: {devCodeHint}</Text> : null}
+                  <TouchableOpacity onPress={sendBookingsOtp} disabled={busy} accessibilityRole="button" accessibilityLabel="Resend code">
+                    <Text style={styles.link}>Resend code</Text>
+                  </TouchableOpacity>
+                </>
+              ) : null}
+              <TouchableOpacity
+                style={[styles.btn, busy && styles.disabled]}
+                disabled={busy}
+                onPress={findBookings}
+                accessibilityRole="button"
+                accessibilityLabel={otpAuthEnabled && !otpSent ? 'Send code' : otpAuthEnabled ? 'Verify & show bookings' : 'Show my bookings'}
+              >
+                <Text style={styles.btnText}>
+                  {busy
+                    ? (otpAuthEnabled && !otpSent ? 'Sending…' : 'Looking…')
+                    : otpAuthEnabled && !otpSent
+                      ? 'Send code'
+                      : otpAuthEnabled
+                        ? 'Verify & show bookings'
+                        : 'Show my bookings'}
+                </Text>
+              </TouchableOpacity>
             </View>
-            <Text style={styles.field}>Name</Text>
-            <TextInput
-              style={styles.input}
-              placeholder="Your name"
-              placeholderTextColor="#8A837A"
-              value={name}
-              onChangeText={setName}
-              returnKeyType="next"
-              blurOnSubmit={false}
-              onSubmitEditing={() => phoneRef.current?.focus()}
-              accessibilityLabel="Your name"
-            />
-            <Text style={styles.field}>Mobile number</Text>
-            <TextInput
-              ref={phoneRef}
-              style={styles.input}
-              placeholder="10-digit number"
-              placeholderTextColor="#8A837A"
-              value={phone}
-              onChangeText={(value) => { setPhone(value); setOtpSent(false); setDevCodeHint(''); }}
-              keyboardType="number-pad"
-              inputMode="numeric"
-              maxLength={10}
-              inputAccessoryViewID={Platform.OS === 'ios' ? phoneAccessoryId : undefined}
-              accessibilityLabel="Mobile number"
-            />
-            {otpAuthEnabled && otpSent ? (
-              <>
-                <Text style={styles.field}>SMS code</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="6-digit code"
-                  placeholderTextColor="#8A837A"
-                  value={otpCode}
-                  onChangeText={setOtpCode}
-                  keyboardType="number-pad"
-                  inputMode="numeric"
-                  maxLength={8}
-                  accessibilityLabel="SMS code"
-                />
-                {devCodeHint ? <Text style={styles.devHint}>Local test code: {devCodeHint}</Text> : null}
-                <TouchableOpacity onPress={sendBookingsOtp} disabled={busy} accessibilityRole="button" accessibilityLabel="Resend code">
-                  <Text style={styles.link}>Resend code</Text>
-                </TouchableOpacity>
-              </>
-            ) : null}
-            <TouchableOpacity
-              style={[styles.btn, busy && styles.disabled]}
-              disabled={busy}
-              onPress={findBookings}
-              accessibilityRole="button"
-              accessibilityLabel={otpAuthEnabled && !otpSent ? 'Send code' : otpAuthEnabled ? 'Verify & show bookings' : 'Show my bookings'}
-            >
-              <Text style={styles.btnText}>
-                {busy
-                  ? (otpAuthEnabled && !otpSent ? 'Sending…' : 'Looking…')
-                  : otpAuthEnabled && !otpSent
-                    ? 'Send code'
-                    : otpAuthEnabled
-                      ? 'Verify & show bookings'
-                      : 'Show my bookings'}
-              </Text>
-            </TouchableOpacity>
-          </View>
           )
         ) : null}
         {!loading && signedIn && shown.length === 0 && !error ? (
           <View style={styles.emptyWrap}>
-            <Ionicons name={tab === 'upcoming' ? 'calendar-outline' : 'time-outline'} size={48} color="#8A837A" />
+            <Ionicons name={tab === 'upcoming' ? 'calendar-outline' : 'time-outline'} size={40} color="#8A837A" />
             <Text style={styles.emptyTitle}>{tab === 'upcoming' ? 'No upcoming bookings' : 'No past bookings'}</Text>
             <Text style={styles.empty}>{tab === 'upcoming' ? 'New bookings will appear here.' : 'Finished visits show up here.'}</Text>
             {tab === 'upcoming' ? (
@@ -397,26 +415,47 @@ export default function Bookings() {
           </View>
         </InputAccessoryView>
       ) : null}
-    </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  listContent: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32 },
+  listContent: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 32 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   kicker: { color: '#9A5724', fontFamily: font.bold, fontSize: 11, letterSpacing: 1.5, marginBottom: 2 },
-  title: { fontSize: 28, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
-  subtitle: { color: '#5E5952', fontFamily: font.regular, marginTop: 2 },
-  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 20, padding: 4, marginTop: 12, marginBottom: 2 },
+  title: { fontSize: 26, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
+  subtitle: { color: '#5E5952', fontFamily: font.regular, marginTop: 4, marginBottom: 4 },
+  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 20, padding: 4, marginTop: 10, marginBottom: 2 },
   segmentBtn: { flex: 1, minHeight: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: '#1E2C26' },
   segmentText: { color: '#1E2C26', fontFamily: font.semibold },
   segmentTextOn: { color: '#F7F1E8' },
-  emptyWrap: { alignItems: 'center', paddingTop: 28, paddingHorizontal: 20, paddingBottom: 20, backgroundColor: '#FFFEFB', borderRadius: 24, marginTop: 12, borderWidth: 1, borderColor: '#E8E0D3' },
-  emptyTitle: { fontFamily: font.bold, fontSize: 20, color: '#1E2C26', marginTop: 12, textAlign: 'center', letterSpacing: -0.3 },
+  emptyWrap: {
+    alignItems: 'center',
+    paddingTop: 18,
+    paddingHorizontal: 18,
+    paddingBottom: 16,
+    backgroundColor: '#FFFEFB',
+    borderRadius: 22,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+  },
+  signInCard: {
+    backgroundColor: '#FFFEFB',
+    borderRadius: 22,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#E8E0D3',
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 18,
+  },
+  signInHead: { alignItems: 'center', marginBottom: 4 },
+  emptyTitle: { fontFamily: font.bold, fontSize: 18, color: '#1E2C26', marginTop: 8, textAlign: 'center', letterSpacing: -0.3 },
   empty: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, lineHeight: 20, textAlign: 'center' },
-  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 16, marginBottom: 8 },
+  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 6 },
   devHint: { color: '#9A5724', fontFamily: font.medium, fontSize: 13, marginTop: 8 },
   queueCard: { backgroundColor: '#D5E6D8', borderRadius: 20, padding: 16, marginTop: 10, borderWidth: 1, borderColor: '#A9C7B0' },
   queueBadge: { alignSelf: 'flex-start', backgroundColor: '#1E2C26', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 8 },
@@ -433,10 +472,10 @@ const styles = StyleSheet.create({
   pillRate: { backgroundColor: '#F4E0C8', color: '#1E2C26' },
   service: { fontFamily: font.bold, color: '#1E2C26' },
   meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular, fontSize: 13 },
-  btn: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', marginTop: 18, backgroundColor: '#1E2C26', borderRadius: 28, minHeight: 52 },
+  btn: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', marginTop: 14, backgroundColor: '#1E2C26', borderRadius: 28, minHeight: 50 },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
-  input: { backgroundColor: '#FFFEFB', borderRadius: 16, borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 16, minHeight: 52, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
-  link: { color: '#1E2C26', fontFamily: font.semibold, marginTop: 14 },
+  input: { backgroundColor: '#F7F1E8', borderRadius: 16, borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 16, minHeight: 50, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  link: { color: '#1E2C26', fontFamily: font.semibold, marginTop: 12 },
   dangerLink: { color: '#9C4034', fontFamily: font.semibold, marginTop: 14 },
   accountBox: { marginTop: 8, marginBottom: 8 },
   deleteConfirm: { marginTop: 12, backgroundColor: '#FFFEFB', borderRadius: 18, borderWidth: 1, borderColor: '#E8E0D3', padding: 14 },
