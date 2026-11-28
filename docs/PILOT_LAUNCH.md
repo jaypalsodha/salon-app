@@ -18,7 +18,7 @@ Related: `PRODUCTION_OPS.md`, `docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`,
 | 1 | Local API + UI smoke | **Done** 2026-11-29 (API smoke passed; desk + Discover UI checked) | Dev |
 | 2 | Pilot checklists + marketing copy in repo | **Done** (this doc + `docs/marketing/`) | Dev |
 | 3 | Recruit 5–10 salons in one pocket | **Needs you** | Founder |
-| 4 | Soft landing / QR / Instagram for that pocket | Copy + `landing.html` ready; **host URL TBD** | Founder + Dev |
+| 4 | Soft landing / QR / Instagram for that pocket | **Kit ready** (`docs/marketing/INSTAGRAM_KIT.md` + 4 Reels); claim `@spalon.app`; **host URL TBD** | Founder + Dev |
 | 5 | Production host + Mongo + probes | **Needs your host choice** | Founder + Dev |
 | 6 | Real OTP (MSG91) + guest auth off | **Needs MSG91 keys; ask to wire** | Founder + Dev |
 | 7 | EAS / store submit | After pilot weeks | Founder + Dev |
