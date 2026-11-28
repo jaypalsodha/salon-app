@@ -181,96 +181,95 @@ export default function Discover() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <View style={styles.header}>
+        <View style={{ flex: 1, minWidth: 0 }}>
+          <View style={styles.brandRow}>
+            <SalonMark size={34} />
+            <Text style={styles.wordmark}>{t('discover.wordmark')}</Text>
+          </View>
+          <Text style={styles.lede}>{lede}</Text>
+        </View>
+        <View style={styles.headerRight}>
+          <TouchableOpacity
+            style={styles.forSalons}
+            onPress={() => { void goToSalonOwner(); }}
+            accessibilityRole="button"
+            accessibilityLabel={t('discover.switchRole')}
+          >
+            <Ionicons name="storefront-outline" size={15} color="#1E2C26" />
+            <Text style={styles.forSalonsText}>{t('discover.forSalons')}</Text>
+          </TouchableOpacity>
+          <LanguageSwitcher />
+        </View>
+      </View>
+      <View style={styles.tools}>
+        <View style={styles.searchRow}>
+          <View style={styles.searchWrap}>
+            <Ionicons name="search" size={18} color="#5E5952" />
+            <TextInput
+              style={styles.search}
+              placeholder={t('discover.search')}
+              placeholderTextColor="#8A837A"
+              value={query}
+              onChangeText={setQuery}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              accessibilityLabel={t('discover.search')}
+            />
+            {query ? (
+              <TouchableOpacity onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
+                <Ionicons name="close" size={18} color="#5E5952" />
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          <TouchableOpacity style={[styles.locBtn, located && styles.locBtnOn]} onPress={requestLocation} disabled={locating} accessibilityRole="button" accessibilityLabel={t('discover.nearMe')}>
+            {locating ? <ActivityIndicator size="small" color={located ? '#F7F1E8' : '#1E2C26'} /> : <Ionicons name="location" size={16} color={located ? '#F7F1E8' : '#1E2C26'} />}
+            <Text style={[styles.locText, located && styles.locTextOn]}>{locating ? t('discover.finding') : t('discover.nearMe')}</Text>
+          </TouchableOpacity>
+        </View>
+        <View style={styles.filters}>
+          <ChipRow>
+            {['All','Saved','Haircut','Beard','Color','Styling','Spa'].map(c => (
+              <TouchableOpacity key={c} onPress={() => setCategory(c)} style={[styles.chip, category===c && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: category === c }}>
+                <Text style={category===c ? styles.chipTextActive : styles.chipText}>{c}</Text>
+              </TouchableOpacity>
+            ))}
+          </ChipRow>
+        </View>
+        <View style={styles.sortRow}>
+          <Text style={styles.sortLabel}>{t('discover.sortBy')}</Text>
+          <View style={styles.sortChips}>
+            {([
+              { id: 'near' as const, label: t('discover.sortNear'), icon: 'navigate-outline' as const },
+              { id: 'rated' as const, label: t('discover.sortRated'), icon: 'star-outline' as const },
+            ]).map((item) => {
+              const on = sortMode === item.id;
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={[styles.sortChip, on && styles.sortChipOn]}
+                  onPress={() => { void chooseSort(item.id); }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={item.label}
+                >
+                  <Ionicons name={item.icon} size={14} color={on ? '#F7F1E8' : '#1E2C26'} />
+                  <Text style={[styles.sortChipText, on && styles.sortChipTextOn]}>{item.label}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+      </View>
       <ScrollView
         style={styles.list}
         contentContainerStyle={styles.listContent}
-        stickyHeaderIndices={[1]}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
-        <View style={styles.header}>
-          <View style={{ flex: 1 }}>
-            <View style={styles.brandRow}>
-              <SalonMark size={34} />
-              <Text style={styles.wordmark}>{t('discover.wordmark')}</Text>
-            </View>
-            <Text style={styles.lede}>{lede}</Text>
-          </View>
-          <View style={styles.headerRight}>
-            <TouchableOpacity
-              style={styles.forSalons}
-              onPress={() => { void goToSalonOwner(); }}
-              accessibilityRole="button"
-              accessibilityLabel={t('discover.switchRole')}
-            >
-              <Ionicons name="storefront-outline" size={15} color="#1E2C26" />
-              <Text style={styles.forSalonsText}>{t('discover.forSalons')}</Text>
-            </TouchableOpacity>
-            <LanguageSwitcher />
-          </View>
-        </View>
-        <View style={styles.stickyTools}>
-          <View style={styles.searchRow}>
-            <View style={styles.searchWrap}>
-              <Ionicons name="search" size={18} color="#5E5952" />
-              <TextInput
-                style={styles.search}
-                placeholder={t('discover.search')}
-                placeholderTextColor="#8A837A"
-                value={query}
-                onChangeText={setQuery}
-                autoCapitalize="none"
-                autoCorrect={false}
-                returnKeyType="search"
-                accessibilityLabel={t('discover.search')}
-              />
-              {query ? (
-                <TouchableOpacity onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
-                  <Ionicons name="close" size={18} color="#5E5952" />
-                </TouchableOpacity>
-              ) : null}
-            </View>
-            <TouchableOpacity style={[styles.locBtn, located && styles.locBtnOn]} onPress={requestLocation} disabled={locating} accessibilityRole="button" accessibilityLabel={t('discover.nearMe')}>
-              {locating ? <ActivityIndicator size="small" color={located ? '#F7F1E8' : '#1E2C26'} /> : <Ionicons name="location" size={16} color={located ? '#F7F1E8' : '#1E2C26'} />}
-              <Text style={[styles.locText, located && styles.locTextOn]}>{locating ? t('discover.finding') : t('discover.nearMe')}</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.filters}>
-            <ChipRow>
-              {['All','Saved','Haircut','Beard','Color','Styling','Spa'].map(c => (
-                <TouchableOpacity key={c} onPress={() => setCategory(c)} style={[styles.chip, category===c && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: category === c }}>
-                  <Text style={category===c ? styles.chipTextActive : styles.chipText}>{c}</Text>
-                </TouchableOpacity>
-              ))}
-            </ChipRow>
-          </View>
-          <View style={styles.sortRow}>
-            <Text style={styles.sortLabel}>{t('discover.sortBy')}</Text>
-            <View style={styles.sortChips}>
-              {([
-                { id: 'near' as const, label: t('discover.sortNear'), icon: 'navigate-outline' as const },
-                { id: 'rated' as const, label: t('discover.sortRated'), icon: 'star-outline' as const },
-              ]).map((item) => {
-                const on = sortMode === item.id;
-                return (
-                  <TouchableOpacity
-                    key={item.id}
-                    style={[styles.sortChip, on && styles.sortChipOn]}
-                    onPress={() => { void chooseSort(item.id); }}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: on }}
-                    accessibilityLabel={item.label}
-                  >
-                    <Ionicons name={item.icon} size={14} color={on ? '#F7F1E8' : '#1E2C26'} />
-                    <Text style={[styles.sortChipText, on && styles.sortChipTextOn]}>{item.label}</Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-        </View>
-        {loading ? <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" /> : null}
+        {loading ? <ActivityIndicator style={{ marginTop: 16 }} color="#1E2C26" /> : null}
         {error ? <View style={{ paddingHorizontal: 16 }}><Banner message={error} /></View> : null}
         {!loading && filtered.length > 0 ? (
           <View style={styles.sectionHeading}>
@@ -419,7 +418,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   switchRoleText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 14 },
-  stickyTools: { backgroundColor: '#F7F1E8', paddingTop: 2, paddingBottom: 4, zIndex: 2, elevation: 2, borderBottomWidth: 1, borderBottomColor: '#E8E0D3' },
+  tools: {
+    backgroundColor: '#F7F1E8',
+    paddingTop: 2,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: '#E8E0D3',
+  },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 4 },
   searchWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderRadius: 16, paddingHorizontal: 13, height: 46, borderWidth: 1, borderColor: '#E8E0D3' },
   search: { flex: 1, minWidth: 0, fontFamily: font.regular, color: '#1E2C26', fontSize: 14 },
@@ -452,7 +457,7 @@ const styles = StyleSheet.create({
   sortChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
   sortChipTextOn: { color: '#F7F1E8' },
   list: { flex: 1 },
-  listContent: { paddingBottom: 28 },
+  listContent: { paddingTop: 4, paddingBottom: 28 },
   footerPad: { paddingHorizontal: 16, paddingBottom: 8 },
   emptyCard: { alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#EEE8DE', borderRadius: 24, marginHorizontal: 16, marginTop: 12, paddingHorizontal: 22, paddingVertical: 22 },
   emptyIcon: { width: 58, height: 58, borderRadius: 20, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center' },
@@ -460,7 +465,7 @@ const styles = StyleSheet.create({
   emptyDescription: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 21, marginTop: 7, textAlign: 'center' },
   emptyButton: { backgroundColor: '#1E2C26', borderRadius: 16, minHeight: 46, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 18 },
   emptyButtonText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
-  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginHorizontal: 16, marginTop: 8, marginBottom: 6 },
+  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginHorizontal: 16, marginTop: 6, marginBottom: 6 },
   sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 19, letterSpacing: -0.3 },
   sectionMeta: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
   chip: { backgroundColor: '#D5E6D8', paddingHorizontal: 13, height: 34, borderRadius: 17, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
