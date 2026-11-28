@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Spalon — See the wait. Join the queue.</title>
+  <meta name="description" content="Find neighbourhood salons, see the live wait, join the queue or book a time. Pay at the salon." />
+  <style>
+    :root {
+      --bg: #F7F1E8;
+      --ink: #1E2C26;
+      --muted: #5E5952;
+      --line: #E8E0D3;
+      --mint: #D5E6D8;
+      --copper: #9A5724;
+      --card: #FFFEFB;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      line-height: 1.5;
+    }
+    main {
+      max-width: 440px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+    .mark {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: var(--mint);
+      display: grid;
+      place-items: center;
+      font-weight: 800;
+      letter-spacing: -0.04em;
+    }
+    .kicker {
+      color: var(--copper);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      margin: 18px 0 6px;
+    }
+    h1 {
+      font-size: 1.85rem;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+      margin: 0 0 10px;
+    }
+    .lede { color: var(--muted); margin: 0 0 22px; }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--line);
+      border-radius: 22px;
+      padding: 18px 16px;
+      margin-bottom: 14px;
+    }
+    ul { margin: 0; padding-left: 1.1rem; color: var(--muted); }
+    li { margin: 0.35rem 0; }
+    .cta {
+      display: block;
+      text-align: center;
+      background: var(--ink);
+      color: var(--bg);
+      text-decoration: none;
+      font-weight: 600;
+      border-radius: 999px;
+      padding: 14px 18px;
+      margin-top: 8px;
+    }
+    .cta.secondary {
+      background: transparent;
+      color: var(--ink);
+      border: 1px solid var(--line);
+      margin-top: 10px;
+    }
+    .note {
+      font-size: 0.92rem;
+      color: var(--muted);
+      margin-top: 18px;
+    }
+    footer {
+      margin-top: 28px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    footer a { color: var(--ink); }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="mark" aria-hidden="true">S</div>
+    <p class="kicker">Spalon · Gandhinagar pilot</p>
+    <h1>See the wait. Join the queue.</h1>
+    <p class="lede">
+      Neighbourhood salons on your phone. Check how busy they are, join the live queue or book a time.
+      You pay at the salon.
+    </p>
+
+    <div class="card">
+      <ul>
+        <li>Live wait before you leave</li>
+        <li>Join queue or book for later</li>
+        <li>Track your place in line</li>
+        <li>Pay at the salon</li>
+      </ul>
+      <!-- Replace href with your Expo web / deep link when hosted -->
+      <a class="cta" href="/">Open Spalon</a>
+      <a class="cta secondary" href="mailto:support@spalon.app?subject=Spalon%20pilot%20waitlist">Get notified for my area</a>
+    </div>
+
+    <p class="note">
+      Soft launch: we are onboarding a few trusted shops in one pocket first so Discover feels full nearby.
+      Scan the QR at a pilot salon if you see one.
+    </p>
+
+    <footer>
+      <a href="/privacy">Privacy</a> ·
+      <a href="/terms">Terms</a> ·
+      <a href="/support">Support</a><br />
+      support@spalon.app
+    </footer>
+  </main>
+</body>
+</html>

@@ -5,7 +5,8 @@ until verified sign-in (OTP / MSG91) is ready. **SMS go-live is deferred until
 you explicitly ask for it.** Until then keep `OTP_AUTH_ENABLED=false` in
 production and run owner-only / invite-only flows.
 
-Related docs: `docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`,
+Related docs: `docs/PILOT_LAUNCH.md` (sequenced pilot → public),
+`docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`, `docs/marketing/`,
 `backend/.env.production.example`.
 
 ## Hosting sketch (pick one)
