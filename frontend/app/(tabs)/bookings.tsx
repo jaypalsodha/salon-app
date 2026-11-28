@@ -196,7 +196,7 @@ export default function Bookings() {
     <SafeAreaView style={styles.container}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: 20, paddingBottom: 32 }}
+        contentContainerStyle={styles.listContent}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
         <View style={styles.heading}>
@@ -403,26 +403,27 @@ export default function Bookings() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
+  listContent: { paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32 },
   heading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  kicker: { color: '#9A5724', fontFamily: font.bold, fontSize: 11, letterSpacing: 1.5, marginBottom: 4 },
-  title: { fontSize: 30, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
-  subtitle: { color: '#5E5952', fontFamily: font.regular, marginTop: 4 },
-  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 20, padding: 4, marginTop: 18, marginBottom: 4 },
+  kicker: { color: '#9A5724', fontFamily: font.bold, fontSize: 11, letterSpacing: 1.5, marginBottom: 2 },
+  title: { fontSize: 28, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
+  subtitle: { color: '#5E5952', fontFamily: font.regular, marginTop: 2 },
+  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 20, padding: 4, marginTop: 12, marginBottom: 2 },
   segmentBtn: { flex: 1, minHeight: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: '#1E2C26' },
   segmentText: { color: '#1E2C26', fontFamily: font.semibold },
   segmentTextOn: { color: '#F7F1E8' },
-  emptyWrap: { alignItems: 'center', paddingTop: 48, paddingHorizontal: 20, paddingBottom: 22, backgroundColor: '#FFFEFB', borderRadius: 24, marginTop: 18, borderWidth: 1, borderColor: '#E8E0D3' },
-  emptyTitle: { fontFamily: font.bold, fontSize: 20, color: '#1E2C26', marginTop: 14, textAlign: 'center', letterSpacing: -0.3 },
+  emptyWrap: { alignItems: 'center', paddingTop: 28, paddingHorizontal: 20, paddingBottom: 20, backgroundColor: '#FFFEFB', borderRadius: 24, marginTop: 12, borderWidth: 1, borderColor: '#E8E0D3' },
+  emptyTitle: { fontFamily: font.bold, fontSize: 20, color: '#1E2C26', marginTop: 12, textAlign: 'center', letterSpacing: -0.3 },
   empty: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, lineHeight: 20, textAlign: 'center' },
   field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 16, marginBottom: 8 },
   devHint: { color: '#9A5724', fontFamily: font.medium, fontSize: 13, marginTop: 8 },
-  queueCard: { backgroundColor: '#D5E6D8', borderRadius: 20, padding: 16, marginTop: 12, borderWidth: 1, borderColor: '#A9C7B0' },
+  queueCard: { backgroundColor: '#D5E6D8', borderRadius: 20, padding: 16, marginTop: 10, borderWidth: 1, borderColor: '#A9C7B0' },
   queueBadge: { alignSelf: 'flex-start', backgroundColor: '#1E2C26', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 8 },
   queueBadgeText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 11 },
   queueTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17 },
   queueMeta: { color: '#5E5952', fontFamily: font.medium, fontSize: 13, marginTop: 4 },
-  card: { backgroundColor: '#FFFEFB', borderRadius: 20, padding: 14, marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: '#E8E0D3' },
+  card: { backgroundColor: '#FFFEFB', borderRadius: 20, padding: 14, marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: '#E8E0D3' },
   whenCol: { width: 72, minHeight: 54, borderRadius: 14, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center' },
   clock: { fontFamily: font.bold, color: '#1E2C26', fontSize: 13 },
   body: { flex: 1, minWidth: 0 },
