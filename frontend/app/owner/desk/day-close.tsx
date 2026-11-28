@@ -349,15 +349,15 @@ export default function DayClose() {
               <Ionicons name="chevron-back" size={20} color="#1E2C26" />
             </TouchableOpacity>
             <View
-              style={[styles.monthBanner, Platform.OS === 'web' && styles.monthBannerWeb]}
+              style={styles.monthBanner}
               accessibilityLabel={monthLabel(monthKey)}
             >
-              <View style={styles.monthBannerLabel}>
-                <Text style={styles.monthBannerText} numberOfLines={1}>{activeMonthLabel}</Text>
-              </View>
+              <Text style={styles.monthBannerText} numberOfLines={1}>{activeMonthLabel}</Text>
               {Platform.OS === 'web' ? (
                 <>
-                  <Ionicons name="calendar-outline" size={18} color="#1E2C26" style={styles.monthBannerIcon} />
+                  <View style={styles.monthBannerIcon} pointerEvents="none">
+                    <Ionicons name="calendar-outline" size={18} color="#1E2C26" />
+                  </View>
                   <WebMonthInput value={monthKey} max={thisMonth} onChange={changeMonth} />
                 </>
               ) : null}
@@ -761,14 +761,27 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
     borderColor: '#E8E0D3',
-    paddingHorizontal: 12,
+    paddingHorizontal: 28,
+    alignItems: 'center',
     justifyContent: 'center',
     overflow: 'hidden',
+    position: 'relative',
   },
-  monthBannerWeb: { position: 'relative', flexDirection: 'row', alignItems: 'center', gap: 6 },
-  monthBannerLabel: { flex: 1, minWidth: 0 },
-  monthBannerText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15, lineHeight: 20 },
-  monthBannerIcon: { flexShrink: 0 },
+  monthBannerText: {
+    width: '100%',
+    color: '#1E2C26',
+    fontFamily: font.semibold,
+    fontSize: 15,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  monthBannerIcon: {
+    position: 'absolute',
+    right: 10,
+    top: 0,
+    bottom: 0,
+    justifyContent: 'center',
+  },
   dayNav: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', alignItems: 'center', justifyContent: 'center', marginRight: 6 },
   dayNavDisabled: { opacity: 0.45 },
   datePicker: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
