@@ -202,12 +202,18 @@ export default function Discover() {
     [scrollY],
   );
 
+  // Stick under the brand while scrolling up; follow rubber-band / pull-to-refresh
+  // when y < 0 so the dock does not cover For salons + LanguageSwitcher.
   const toolsTop = useMemo(
-    () => scrollY.interpolate({
-      inputRange: [0, Math.max(brandHeight, 1)],
-      outputRange: [Math.max(brandHeight, 1), 0],
-      extrapolate: 'clamp',
-    }),
+    () => {
+      const brand = Math.max(brandHeight, 1);
+      return scrollY.interpolate({
+        inputRange: [0, brand],
+        outputRange: [brand, 0],
+        extrapolateLeft: 'extend',
+        extrapolateRight: 'clamp',
+      });
+    },
     [scrollY, brandHeight],
   );
 
