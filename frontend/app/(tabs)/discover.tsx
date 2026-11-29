@@ -402,7 +402,7 @@ export default function Discover() {
         <View style={styles.tools}>
           <View style={styles.searchRow}>
             <View style={styles.searchWrap}>
-              <Ionicons name="search" size={18} color="#5E5952" />
+              <Ionicons name="search" size={16} color="#8A837A" />
               <TextInput
                 style={styles.search}
                 placeholder={t('discover.search')}
@@ -416,27 +416,42 @@ export default function Discover() {
               />
               {query ? (
                 <TouchableOpacity onPress={() => setQuery('')} hitSlop={8} accessibilityLabel="Clear search">
-                  <Ionicons name="close" size={18} color="#5E5952" />
+                  <Ionicons name="close" size={16} color="#5E5952" />
                 </TouchableOpacity>
               ) : null}
             </View>
-            <TouchableOpacity style={[styles.locBtn, located && styles.locBtnOn]} onPress={requestLocation} disabled={locating} accessibilityRole="button" accessibilityLabel={t('discover.nearMe')}>
-              {locating ? <ActivityIndicator size="small" color={located ? '#F7F1E8' : '#1E2C26'} /> : <Ionicons name="location" size={16} color={located ? '#F7F1E8' : '#1E2C26'} />}
-              <Text style={[styles.locText, located && styles.locTextOn]}>{locating ? t('discover.finding') : t('discover.nearMe')}</Text>
+            <TouchableOpacity
+              style={[styles.locBtn, located && styles.locBtnOn]}
+              onPress={requestLocation}
+              disabled={locating}
+              accessibilityRole="button"
+              accessibilityLabel={locating ? t('discover.finding') : t('discover.nearMe')}
+              accessibilityState={{ selected: located, busy: locating }}
+            >
+              {locating ? (
+                <ActivityIndicator size="small" color={located ? '#F7F1E8' : '#1E2C26'} />
+              ) : (
+                <Ionicons name={located ? 'location' : 'location-outline'} size={18} color={located ? '#F7F1E8' : '#5E5952'} />
+              )}
             </TouchableOpacity>
           </View>
           <View style={styles.filters}>
-            <ChipRow>
-              {['All','Saved','Haircut','Beard','Color','Styling','Spa'].map((c) => (
-                <TouchableOpacity key={c} onPress={() => setCategory(c)} style={[styles.chip, category === c && styles.chipActive]} accessibilityRole="button" accessibilityState={{ selected: category === c }}>
+            <ChipRow dense>
+              {['All', 'Saved', 'Haircut', 'Beard', 'Color', 'Styling', 'Spa'].map((c) => (
+                <TouchableOpacity
+                  key={c}
+                  onPress={() => setCategory(c)}
+                  style={[styles.chip, category === c && styles.chipActive]}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: category === c }}
+                >
                   <Text style={category === c ? styles.chipTextActive : styles.chipText}>{c}</Text>
                 </TouchableOpacity>
               ))}
             </ChipRow>
           </View>
           <View style={styles.sortRow}>
-            <Text style={styles.sortLabel}>{t('discover.sortBy')}</Text>
-            <View style={styles.sortChips}>
+            <View style={styles.sortTrack} accessibilityRole="tablist">
               {([
                 { id: 'near' as const, label: t('discover.sortNear'), icon: 'navigate-outline' as const },
                 { id: 'rated' as const, label: t('discover.sortRated'), icon: 'star-outline' as const },
@@ -445,14 +460,14 @@ export default function Discover() {
                 return (
                   <TouchableOpacity
                     key={item.id}
-                    style={[styles.sortChip, on && styles.sortChipOn]}
+                    style={[styles.sortSeg, on && styles.sortSegOn]}
                     onPress={() => { void chooseSort(item.id); }}
-                    accessibilityRole="button"
+                    accessibilityRole="tab"
                     accessibilityState={{ selected: on }}
                     accessibilityLabel={item.label}
                   >
-                    <Ionicons name={item.icon} size={14} color={on ? '#F7F1E8' : '#1E2C26'} />
-                    <Text style={[styles.sortChipText, on && styles.sortChipTextOn]}>{item.label}</Text>
+                    <Ionicons name={item.icon} size={12} color={on ? '#1E2C26' : '#8A837A'} />
+                    <Text style={[styles.sortSegText, on && styles.sortSegTextOn]}>{item.label}</Text>
                   </TouchableOpacity>
                 );
               })}
@@ -496,9 +511,9 @@ const styles = StyleSheet.create({
   switchRoleText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 14 },
   tools: {
     backgroundColor: '#F7F1E8',
-    paddingTop: 2,
-    paddingBottom: 8,
-    borderBottomWidth: 1,
+    paddingTop: 0,
+    paddingBottom: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#E8E0D3',
   },
   toolsDock: {
@@ -509,37 +524,59 @@ const styles = StyleSheet.create({
     elevation: 5,
     backgroundColor: '#F7F1E8',
   },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 4 },
-  searchWrap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderRadius: 16, paddingHorizontal: 13, height: 46, borderWidth: 1, borderColor: '#E8E0D3' },
-  search: { flex: 1, minWidth: 0, fontFamily: font.regular, color: '#1E2C26', fontSize: 14 },
-  locBtn: { height: 46, borderRadius: 16, backgroundColor: '#D5E6D8', alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 5, paddingHorizontal: 10 },
-  locBtnOn: { backgroundColor: '#1E2C26' },
-  locText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
-  locTextOn: { color: '#F7F1E8' },
-  filters: { marginBottom: 0 },
-  sortRow: {
-    marginTop: 6,
-    marginHorizontal: 16,
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 16, marginBottom: 6 },
+  searchWrap: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    backgroundColor: '#FFFEFB',
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    height: 38,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
   },
-  sortLabel: { color: '#5E5952', fontFamily: font.semibold, fontSize: 12, flexShrink: 0 },
-  sortChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, flex: 1, justifyContent: 'flex-start' },
-  sortChip: {
+  search: { flex: 1, minWidth: 0, fontFamily: font.regular, color: '#1E2C26', fontSize: 14, paddingVertical: 0 },
+  locBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    backgroundColor: '#FFFEFB',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+  },
+  locBtnOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
+  filters: { marginBottom: 4 },
+  sortRow: {
+    marginTop: 2,
+    marginHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    minHeight: 34,
-    paddingHorizontal: 12,
-    borderRadius: 17,
-    backgroundColor: '#F3EADF',
-    borderWidth: 1,
-    borderColor: 'transparent',
   },
-  sortChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
-  sortChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
-  sortChipTextOn: { color: '#F7F1E8' },
+  sortTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 2,
+    padding: 2,
+    borderRadius: 10,
+    backgroundColor: 'rgba(30, 44, 38, 0.06)',
+  },
+  sortSeg: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 26,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+  },
+  sortSegOn: { backgroundColor: '#FFFEFB' },
+  sortSegText: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
+  sortSegTextOn: { color: '#1E2C26', fontFamily: font.semibold },
   list: { flex: 1 },
   listContent: { paddingBottom: 28 },
   footerPad: { paddingHorizontal: 16, paddingBottom: 8 },
@@ -552,10 +589,18 @@ const styles = StyleSheet.create({
   sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginHorizontal: 16, marginTop: 6, marginBottom: 6 },
   sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 19, letterSpacing: -0.3 },
   sectionMeta: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
-  chip: { backgroundColor: '#D5E6D8', paddingHorizontal: 13, height: 34, borderRadius: 17, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
-  chipActive: { backgroundColor: '#1E2C26' },
-  chipText: { color: '#1E2C26', fontFamily: font.medium },
-  chipTextActive: { color: '#F7F1E8', fontFamily: font.medium },
+  chip: {
+    backgroundColor: 'transparent',
+    paddingHorizontal: 10,
+    height: 28,
+    borderRadius: 14,
+    marginRight: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipActive: { backgroundColor: 'rgba(30, 44, 38, 0.1)' },
+  chipText: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
+  chipTextActive: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
   card: { backgroundColor: '#FFFEFB', marginHorizontal: 16, marginBottom: 10, borderRadius: 21, overflow: 'hidden', borderWidth: 1, borderColor: '#E8E0D3', shadowColor: '#33291F', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 1 },
   photo: { width: '100%', height: 132, backgroundColor: '#D5E6D8' },
   float: { position: 'absolute', left: 10, bottom: 10, backgroundColor: '#F7F1E8', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 6 },
