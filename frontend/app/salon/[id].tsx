@@ -2,7 +2,7 @@ import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image, TextInput,
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import { useState, useEffect, useCallback, useRef, type ComponentRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, type ComponentRef } from 'react';
 import { useScreenHeader } from '../../lib/screenHeader';
 import * as WebBrowser from 'expo-web-browser';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -112,6 +112,7 @@ export default function SalonDetail() {
   const [busy, setBusy] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const [saved, setSaved] = useState(false);
+  const [serviceQuery, setServiceQuery] = useState('');
   const phoneRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const timeY = useRef(0);
@@ -125,6 +126,10 @@ export default function SalonDetail() {
     title: salon?.name || 'Salon',
     headerTitle: salon?.name || 'Salon',
   });
+
+  useEffect(() => {
+    setServiceQuery('');
+  }, [salonId]);
 
   useEffect(() => {
     if (!showSheet && !showJoinSheet) return;
@@ -463,6 +468,19 @@ export default function SalonDetail() {
     setShowSheet(true);
   };
 
+  const serviceNeedle = serviceQuery.trim().toLowerCase();
+  const visibleServices = useMemo(() => {
+    const list: any[] = Array.isArray(salon?.services) ? salon.services : [];
+    if (!serviceNeedle) return list;
+    return list.filter((service) => {
+      const hay = [
+        String(service.name || ''),
+        String(service.category || ''),
+      ].join(' ').toLowerCase();
+      return hay.includes(serviceNeedle);
+    });
+  }, [salon?.services, serviceNeedle]);
+
   if (loading) {
     return (
       <SafeAreaView style={styles.container}>
@@ -510,8 +528,10 @@ export default function SalonDetail() {
       : salon.is_open_now
         ? `Open now · ${freeChairs} ${freeChairs === 1 ? 'chair' : 'chairs'} free`
         : t('wait.closed');
+  const allServices: any[] = Array.isArray(salon.services) ? salon.services : [];
+  const showServiceSearch = allServices.length >= 8;
   const salonCategories: string[] = [...new Set<string>(
-    (salon.services || [])
+    allServices
       .map((service: any) => String(service.category || '').trim())
       .filter(Boolean),
   )].slice(0, 3);
@@ -655,7 +675,33 @@ export default function SalonDetail() {
 
           <View onLayout={(event) => { servicesY.current = event.nativeEvent.layout.y; }}>
             <Text style={styles.heading}>{t('salon.selectService')}</Text>
-            {(salon.services || []).map((service: any) => {
+            {showServiceSearch ? (
+              <View style={styles.serviceSearchWrap}>
+                <Ionicons name="search" size={16} color="#8A837A" />
+                <TextInput
+                  style={styles.serviceSearch}
+                  value={serviceQuery}
+                  onChangeText={setServiceQuery}
+                  placeholder={t('salon.searchServices')}
+                  placeholderTextColor="#8A837A"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  returnKeyType="search"
+                  accessibilityLabel={t('salon.searchServices')}
+                />
+                {serviceQuery ? (
+                  <TouchableOpacity
+                    onPress={() => setServiceQuery('')}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('salon.clearServiceSearch')}
+                  >
+                    <Ionicons name="close" size={16} color="#5E5952" />
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            ) : null}
+            {visibleServices.map((service: any) => {
               const on = selectedService?.id === service.id;
               return (
                 <TouchableOpacity
@@ -681,6 +727,9 @@ export default function SalonDetail() {
                 </TouchableOpacity>
               );
             })}
+            {showServiceSearch && serviceNeedle && visibleServices.length === 0 ? (
+              <Text style={styles.serviceSearchEmpty}>{t('salon.noServiceMatch')}</Text>
+            ) : null}
           </View>
 
           {effectiveMode === 'queue' ? (
@@ -1407,6 +1456,33 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   section: { fontSize: 18, fontFamily: font.bold, marginTop: 22, marginBottom: 8, color: '#1E2C26', letterSpacing: -0.2 },
   heading: { fontSize: 16, fontFamily: font.bold, marginTop: 18, marginBottom: 10, color: '#1E2C26', letterSpacing: -0.2 },
+  serviceSearchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    borderRadius: 12,
+    paddingHorizontal: 11,
+    minHeight: 40,
+    marginBottom: 10,
+  },
+  serviceSearch: {
+    flex: 1,
+    minWidth: 0,
+    fontFamily: font.regular,
+    color: '#1E2C26',
+    fontSize: 14,
+    paddingVertical: 0,
+  },
+  serviceSearchEmpty: {
+    color: '#5E5952',
+    fontFamily: font.regular,
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 8,
+  },
   dateHeading: { marginBottom: 4 },
   dateHint: { color: '#777168', fontFamily: font.medium, fontSize: 12, marginBottom: 10 },
   dayScroll: { width: '100%', maxWidth: '100%', overflow: 'hidden', height: 72 },
