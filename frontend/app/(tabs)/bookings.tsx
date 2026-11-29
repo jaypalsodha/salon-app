@@ -9,9 +9,31 @@ import { clearSecret, saveSecret } from '../../lib/session';
 import { requestOtp, verifyOtp } from '../../lib/otpAuth';
 import { font } from '../../lib/theme';
 import { formatSlot, formatWhen } from '../../lib/time';
+import { shortWaitLabel, type WaitInfo } from '../../lib/waitBadge';
 import { Banner } from '../../components/Banner';
 import { LegalFooter } from '../../components/LegalFooter';
 import { SalonMark } from '../../components/SalonMark';
+
+function bookingDayParts(iso: string) {
+  const when = new Date(iso);
+  const format = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', ...options }).format(when);
+  return {
+    weekday: format({ weekday: 'short' }),
+    day: format({ day: 'numeric' }),
+    month: format({ month: 'short' }),
+    time: formatSlot(iso),
+  };
+}
+
+function statusLabel(booking: any): string {
+  if (booking.status === 'confirmed') return booking.fulfillment === 'queue' ? 'Queued' : 'Upcoming';
+  if (booking.status === 'pending_payment') return 'Payment due';
+  if (booking.status === 'done') return booking.rating == null ? 'Rate visit' : `Rated ${booking.rating}`;
+  if (booking.status === 'no_show') return 'No-show';
+  if (booking.status === 'cancelled') return 'Cancelled';
+  return String(booking.status || '').replace(/_/g, ' ');
+}
 
 export default function Bookings() {
   const router = useRouter();
@@ -186,12 +208,18 @@ export default function Bookings() {
   const activeQueueBookingIds = new Set(
     queueEntries.map((entry) => entry.booking_id).filter((id): id is string => Boolean(id)),
   );
-  const shown = bookings.filter((booking) => {
+  const listable = bookings.filter((booking) => {
     if (activeQueueBookingIds.has(booking.id)) return false;
     if (booking.fulfillment === 'queue' && booking.status === 'confirmed') return false;
-    const upcoming = new Date(booking.start_at).getTime() > Date.now() && (booking.status === 'confirmed' || booking.status === 'pending_payment');
-    return tab === 'upcoming' ? upcoming : !upcoming;
+    return true;
   });
+  const upcomingBookings = listable.filter((booking) => {
+    const upcoming = new Date(booking.start_at).getTime() > Date.now()
+      && (booking.status === 'confirmed' || booking.status === 'pending_payment');
+    return upcoming;
+  });
+  const pastBookings = listable.filter((booking) => !upcomingBookings.includes(booking));
+  const shown = tab === 'upcoming' ? upcomingBookings : pastBookings;
 
   return (
     <View
@@ -217,55 +245,74 @@ export default function Bookings() {
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.kicker}>YOUR VISITS</Text>
             <Text style={styles.title}>My bookings</Text>
-            <Text style={styles.subtitle}>Appointments and visits, all in one place.</Text>
+            <Text style={styles.subtitle}>
+              {signedIn
+                ? 'Live queue and booked visits in one place.'
+                : 'Verify your phone to see queue places and appointments.'}
+            </Text>
           </View>
         </View>
         {signedIn ? (
           <View style={styles.segment}>
-            {(['upcoming', 'past'] as const).map((key) => (
+            {([
+              { key: 'upcoming' as const, label: 'Upcoming', count: upcomingBookings.length + queueEntries.length },
+              { key: 'past' as const, label: 'Past', count: pastBookings.length },
+            ]).map((item) => (
               <TouchableOpacity
-                key={key}
-                style={[styles.segmentBtn, tab === key && styles.segmentOn]}
-                onPress={() => setTab(key)}
+                key={item.key}
+                style={[styles.segmentBtn, tab === item.key && styles.segmentOn]}
+                onPress={() => setTab(item.key)}
                 accessibilityRole="button"
-                accessibilityState={{ selected: tab === key }}
+                accessibilityState={{ selected: tab === item.key }}
+                accessibilityLabel={`${item.label}, ${item.count}`}
               >
-                <Text style={[styles.segmentText, tab === key && styles.segmentTextOn]}>{key === 'upcoming' ? 'Upcoming' : 'Past'}</Text>
+                <Text style={[styles.segmentText, tab === item.key && styles.segmentTextOn]}>
+                  {item.label}
+                  {item.count > 0 ? ` · ${item.count}` : ''}
+                </Text>
               </TouchableOpacity>
             ))}
           </View>
         ) : null}
         <Banner message={error} />
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 16 }} /> : null}
-        {!loading && signedIn && queueEntries.length > 0 ? (
-          <View style={{ marginBottom: 4 }}>
-            {queueEntries.map((entry) => (
-              <TouchableOpacity
-                key={entry.id}
-                style={styles.queueCard}
-                onPress={() => router.push(`/queue/${entry.id}`)}
-                accessibilityRole="button"
-                accessibilityLabel={`Open live queue at ${entry.salon_name || 'salon'}`}
-              >
-                <View style={styles.queueBadge}>
-                  <Text style={styles.queueBadgeText}>{entry.status === 'in_service' ? 'In chair' : 'In queue'}</Text>
-                </View>
-                <Text style={styles.queueTitle} numberOfLines={1}>
-                  {entry.salon_name || 'Salon'}
-                  {entry.status === 'waiting' && entry.position ? ` · #${entry.position}` : ''}
-                </Text>
-                <Text style={styles.queueMeta} numberOfLines={1}>
-                  {entry.service_name || 'Service'}
-                  {entry.wait?.label ? ` · ${entry.wait.label}` : ''}
-                </Text>
-              </TouchableOpacity>
-            ))}
+        {!loading && signedIn && tab === 'upcoming' && queueEntries.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            <Text style={styles.sectionLabel}>Live now</Text>
+            {queueEntries.map((entry) => {
+              const waitCopy = entry.wait ? shortWaitLabel(entry.wait as WaitInfo) : '';
+              return (
+                <TouchableOpacity
+                  key={entry.id}
+                  style={styles.queueCard}
+                  onPress={() => router.push(`/queue/${entry.id}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Open live queue at ${entry.salon_name || 'salon'}`}
+                >
+                  <View style={styles.queueTop}>
+                    <View style={styles.queueBadge}>
+                      <Text style={styles.queueBadgeText}>{entry.status === 'in_service' ? 'In chair' : 'In queue'}</Text>
+                    </View>
+                    <Ionicons name="chevron-forward" size={16} color="#5E5952" />
+                  </View>
+                  <Text style={styles.queueTitle} numberOfLines={1}>{entry.salon_name || 'Salon'}</Text>
+                  <Text style={styles.queueMeta} numberOfLines={2}>
+                    {entry.service_name || 'Service'}
+                    {entry.status === 'waiting' && entry.position ? ` · #${entry.position} in line` : ''}
+                    {waitCopy ? ` · ${waitCopy}` : ''}
+                  </Text>
+                  <Text style={styles.queueAction}>Open live ticket</Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
         ) : null}
         {!loading && !signedIn ? (
           !(guestBookingEnabled || otpAuthEnabled) ? (
             <View style={styles.emptyWrap}>
-              <Ionicons name="shield-checkmark-outline" size={40} color="#8A837A" />
+              <View style={styles.emptyIcon}>
+                <Ionicons name="shield-checkmark-outline" size={22} color="#5E5952" />
+              </View>
               <Text style={styles.emptyTitle}>Phone verification required</Text>
               <Text style={styles.empty}>
                 Booking history needs customer phone verification on this server. You can still browse salons on Discover.
@@ -277,11 +324,11 @@ export default function Bookings() {
           ) : (
             <View style={styles.signInCard}>
               <View style={styles.signInHead}>
-                <Ionicons name="person-circle-outline" size={40} color="#8A837A" />
+                <Text style={styles.signInKicker}>SIGN IN</Text>
                 <Text style={styles.emptyTitle}>See your bookings</Text>
                 <Text style={styles.empty}>
                   {otpAuthEnabled
-                    ? 'Verify the same mobile number you used to join or book.'
+                    ? 'Use the same mobile number you used to join the queue or book.'
                     : 'Use the same name and mobile number you booked with.'}
                 </Text>
               </View>
@@ -301,7 +348,7 @@ export default function Bookings() {
               <TextInput
                 ref={phoneRef}
                 style={styles.input}
-                placeholder="10-digit number"
+                placeholder="10-digit Indian mobile"
                 placeholderTextColor="#8A837A"
                 value={phone}
                 onChangeText={(value) => { setPhone(value); setOtpSent(false); setDevCodeHint(''); }}
@@ -326,7 +373,7 @@ export default function Bookings() {
                     accessibilityLabel="SMS code"
                   />
                   {devCodeHint ? <Text style={styles.devHint}>Local test code: {devCodeHint}</Text> : null}
-                  <TouchableOpacity onPress={sendBookingsOtp} disabled={busy} accessibilityRole="button" accessibilityLabel="Resend code">
+                  <TouchableOpacity onPress={sendBookingsOtp} disabled={busy} accessibilityRole="button" accessibilityLabel="Resend code" hitSlop={6}>
                     <Text style={styles.link}>Resend code</Text>
                   </TouchableOpacity>
                 </>
@@ -348,58 +395,103 @@ export default function Bookings() {
                         : 'Show my bookings'}
                 </Text>
               </TouchableOpacity>
+              <TouchableOpacity style={styles.secondaryLink} onPress={() => router.push('/discover')} accessibilityRole="button">
+                <Text style={styles.linkMuted}>Browse salons instead</Text>
+              </TouchableOpacity>
             </View>
           )
         ) : null}
-        {!loading && signedIn && shown.length === 0 && !error ? (
+        {!loading && signedIn && shown.length === 0 && !(tab === 'upcoming' && queueEntries.length > 0) && !error ? (
           <View style={styles.emptyWrap}>
-            <Ionicons name={tab === 'upcoming' ? 'calendar-outline' : 'time-outline'} size={40} color="#8A837A" />
-            <Text style={styles.emptyTitle}>{tab === 'upcoming' ? 'No upcoming bookings' : 'No past bookings'}</Text>
-            <Text style={styles.empty}>{tab === 'upcoming' ? 'New bookings will appear here.' : 'Finished visits show up here.'}</Text>
+            <View style={styles.emptyIcon}>
+              <Ionicons name={tab === 'upcoming' ? 'calendar-outline' : 'time-outline'} size={22} color="#5E5952" />
+            </View>
+            <Text style={styles.emptyTitle}>{tab === 'upcoming' ? 'No upcoming visits' : 'No past visits yet'}</Text>
+            <Text style={styles.empty}>
+              {tab === 'upcoming'
+                ? 'When you join a queue or book for later, it will show up here with time, salon, and price.'
+                : 'Finished, cancelled, and rated visits appear here after your appointment.'}
+            </Text>
             {tab === 'upcoming' ? (
-              <TouchableOpacity style={styles.btn} onPress={() => router.push('/discover')}>
+              <TouchableOpacity style={styles.btn} onPress={() => router.push('/discover')} accessibilityRole="button">
                 <Text style={styles.btnText}>Find a salon</Text>
               </TouchableOpacity>
             ) : null}
           </View>
         ) : null}
-        {shown.map((booking) => (
-          <TouchableOpacity key={booking.id} style={styles.card} onPress={() => router.push(`/booking/${booking.id}`)}>
-            <View style={styles.whenCol}>
-              <Text style={styles.clock}>{formatSlot(booking.start_at)}</Text>
-            </View>
-            <View style={styles.body}>
-              <Text style={styles.service} numberOfLines={1}>{booking.service_name_snapshot}</Text>
-              {booking.salon_name ? <Text style={styles.meta} numberOfLines={1}>{booking.salon_name}{booking.salon_area ? ` · ${booking.salon_area}` : ''}</Text> : null}
-              <Text style={styles.meta} numberOfLines={1}>{formatWhen(booking.start_at)} · ₹{booking.price_snapshot}</Text>
-              <Text style={styles.ref}>{booking.reference}</Text>
-            </View>
-            <Text style={[styles.pill, (booking.status === 'cancelled' || booking.status === 'no_show') && styles.pillBad, booking.status === 'done' && booking.rating == null && styles.pillRate]} numberOfLines={1}>
-              {booking.status === 'confirmed'
-                ? 'Coming'
-                : booking.status === 'done'
-                  ? (booking.rating == null ? 'Rate visit' : `Rated ${booking.rating}`)
-                  : booking.status === 'no_show'
-                    ? 'No-show'
-                    : booking.status === 'cancelled'
-                      ? 'Cancelled'
-                      : String(booking.status).replace(/_/g, ' ')}
-            </Text>
-          </TouchableOpacity>
-        ))}
+        {!loading && signedIn && shown.length > 0 ? (
+          <View style={styles.sectionBlock}>
+            {tab === 'upcoming' && queueEntries.length > 0 ? (
+              <Text style={styles.sectionLabel}>Booked for later</Text>
+            ) : null}
+            {shown.map((booking) => {
+              const day = bookingDayParts(booking.start_at);
+              const label = statusLabel(booking);
+              const bad = booking.status === 'cancelled' || booking.status === 'no_show';
+              const rate = booking.status === 'done' && booking.rating == null;
+              return (
+                <TouchableOpacity
+                  key={booking.id}
+                  style={styles.card}
+                  onPress={() => router.push(`/booking/${booking.id}`)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${booking.service_name_snapshot || 'Visit'} at ${booking.salon_name || 'salon'}, ${formatWhen(booking.start_at)}, ${label}`}
+                >
+                  <View style={styles.whenCol}>
+                    <Text style={styles.whenWeekday}>{day.weekday}</Text>
+                    <Text style={styles.whenDay}>{day.day}</Text>
+                    <Text style={styles.whenMonth}>{day.month}</Text>
+                    <Text style={styles.clock}>{day.time}</Text>
+                  </View>
+                  <View style={styles.body}>
+                    <View style={styles.cardTop}>
+                      <Text style={styles.service} numberOfLines={1}>{booking.service_name_snapshot || 'Service'}</Text>
+                      <View style={[styles.pill, bad && styles.pillBad, rate && styles.pillRate]}>
+                        <Text style={[styles.pillText, bad && styles.pillTextOn]} numberOfLines={1}>{label}</Text>
+                      </View>
+                    </View>
+                    {booking.salon_name ? (
+                      <Text style={styles.meta} numberOfLines={1}>
+                        {booking.salon_name}{booking.salon_area ? ` · ${booking.salon_area}` : ''}
+                      </Text>
+                    ) : null}
+                    <Text style={styles.meta} numberOfLines={1}>
+                      {booking.fulfillment === 'queue' ? 'Walk-in queue' : 'Appointment'}
+                      {booking.price_snapshot != null ? ` · ₹${booking.price_snapshot}` : ''}
+                      {booking.payment_mode === 'online' ? ' · Paid online' : ' · Pay at salon'}
+                    </Text>
+                    {booking.reference ? <Text style={styles.ref}>Ref {booking.reference}</Text> : null}
+                  </View>
+                  <Ionicons name="chevron-forward" size={16} color="#8A837A" />
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        ) : null}
         {!loading && signedIn ? (
           <View style={styles.accountBox}>
-            <TouchableOpacity onPress={useAnotherNumber}><Text style={styles.link}>Use another number</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => router.push('/support')}><Text style={styles.link}>Contact support or request my data</Text></TouchableOpacity>
+            <Text style={styles.sectionLabel}>Account</Text>
+            <TouchableOpacity style={styles.accountRow} onPress={useAnotherNumber} accessibilityRole="button">
+              <Text style={styles.accountRowText}>Use another number</Text>
+              <Ionicons name="chevron-forward" size={16} color="#8A837A" />
+            </TouchableOpacity>
+            <TouchableOpacity style={styles.accountRow} onPress={() => router.push('/support')} accessibilityRole="button">
+              <Text style={styles.accountRowText}>Support & my data</Text>
+              <Ionicons name="chevron-forward" size={16} color="#8A837A" />
+            </TouchableOpacity>
             {!confirmDelete ? (
-              <TouchableOpacity onPress={() => setConfirmDelete(true)}><Text style={styles.dangerLink}>Delete my account</Text></TouchableOpacity>
+              <TouchableOpacity style={styles.accountRow} onPress={() => setConfirmDelete(true)} accessibilityRole="button">
+                <Text style={styles.dangerLink}>Delete my account</Text>
+              </TouchableOpacity>
             ) : (
               <View style={styles.deleteConfirm}>
-                <Text style={styles.empty}>This deletes your Spalon customer profile, signs you out, and cancels upcoming visits. Past booking records needed by salons may be kept for a limited time.</Text>
-                <TouchableOpacity style={[styles.btn, styles.dangerBtn, deleting && styles.disabled]} disabled={deleting} onPress={deleteAccount}>
+                <Text style={styles.emptyLeft}>This deletes your Spalon customer profile, signs you out, and cancels upcoming visits. Past booking records needed by salons may be kept for a limited time.</Text>
+                <TouchableOpacity style={[styles.btn, styles.dangerBtn, deleting && styles.disabled]} disabled={deleting} onPress={deleteAccount} accessibilityRole="button">
                   <Text style={styles.btnText}>{deleting ? 'Deleting…' : 'Yes, delete my account'}</Text>
                 </TouchableOpacity>
-                <TouchableOpacity onPress={() => setConfirmDelete(false)}><Text style={styles.link}>Keep my account</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => setConfirmDelete(false)} accessibilityRole="button" hitSlop={6}>
+                  <Text style={styles.link}>Keep my account</Text>
+                </TouchableOpacity>
               </View>
             )}
           </View>
@@ -425,67 +517,163 @@ const styles = StyleSheet.create({
   heading: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 2 },
   kicker: { color: '#5E5952', fontFamily: font.semibold, fontSize: 10, letterSpacing: 1.1, textTransform: 'uppercase' },
   title: { fontSize: 20, fontFamily: font.bold, color: '#1E2C26', letterSpacing: -0.4, marginTop: 1 },
-  subtitle: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 1 },
+  subtitle: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 1, lineHeight: 17 },
   segment: {
     flexDirection: 'row',
     backgroundColor: 'rgba(30, 44, 38, 0.06)',
     borderRadius: 12,
     padding: 2,
-    marginTop: 10,
-    marginBottom: 2,
+    marginTop: 12,
+    marginBottom: 4,
   },
   segmentBtn: { flex: 1, minHeight: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
   segmentOn: { backgroundColor: '#FFFEFB' },
   segmentText: { color: '#8A837A', fontFamily: font.medium, fontSize: 13 },
   segmentTextOn: { color: '#1E2C26', fontFamily: font.semibold },
+  sectionBlock: { marginTop: 8 },
+  sectionLabel: {
+    color: '#8A837A',
+    fontFamily: font.semibold,
+    fontSize: 12,
+    marginTop: 8,
+    marginBottom: 4,
+  },
   emptyWrap: {
     alignItems: 'center',
     paddingTop: 18,
-    paddingHorizontal: 18,
+    paddingHorizontal: 16,
     paddingBottom: 16,
-    backgroundColor: '#FFFEFB',
-    borderRadius: 22,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 18,
     marginTop: 10,
     borderWidth: 1,
-    borderColor: '#E8E0D3',
+    borderColor: '#D0C6B6',
+  },
+  emptyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   signInCard: {
-    backgroundColor: '#FFFEFB',
-    borderRadius: 22,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 18,
     marginTop: 10,
     borderWidth: 1,
-    borderColor: '#E8E0D3',
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 18,
+    borderColor: '#D0C6B6',
+    paddingHorizontal: 14,
+    paddingTop: 14,
+    paddingBottom: 16,
   },
-  signInHead: { alignItems: 'center', marginBottom: 4 },
-  emptyTitle: { fontFamily: font.bold, fontSize: 18, color: '#1E2C26', marginTop: 8, textAlign: 'center', letterSpacing: -0.3 },
-  empty: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, lineHeight: 20, textAlign: 'center' },
-  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 6 },
+  signInHead: { marginBottom: 4 },
+  signInKicker: { color: '#8A837A', fontFamily: font.semibold, fontSize: 10, letterSpacing: 1.1 },
+  emptyTitle: { fontFamily: font.bold, fontSize: 17, color: '#1E2C26', marginTop: 6, letterSpacing: -0.3 },
+  empty: { color: '#5E5952', marginTop: 6, fontFamily: font.regular, lineHeight: 19, fontSize: 13 },
+  emptyLeft: { color: '#5E5952', fontFamily: font.regular, lineHeight: 19, fontSize: 13, textAlign: 'left' },
+  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 6, fontSize: 13 },
   devHint: { color: '#9A5724', fontFamily: font.medium, fontSize: 13, marginTop: 8 },
-  queueCard: { backgroundColor: '#D5E6D8', borderRadius: 20, padding: 16, marginTop: 10, borderWidth: 1, borderColor: '#A9C7B0' },
-  queueBadge: { alignSelf: 'flex-start', backgroundColor: '#1E2C26', borderRadius: 12, paddingHorizontal: 10, paddingVertical: 4, marginBottom: 8 },
+  queueCard: {
+    backgroundColor: '#E7F0E9',
+    borderRadius: 16,
+    padding: 14,
+    marginTop: 8,
+    borderWidth: 1,
+    borderColor: '#B7CFBD',
+  },
+  queueTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  queueBadge: { alignSelf: 'flex-start', backgroundColor: '#1E2C26', borderRadius: 10, paddingHorizontal: 9, paddingVertical: 4 },
   queueBadgeText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 11 },
-  queueTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17 },
-  queueMeta: { color: '#5E5952', fontFamily: font.medium, fontSize: 13, marginTop: 4 },
-  card: { backgroundColor: '#FFFEFB', borderRadius: 20, padding: 14, marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 12, borderWidth: 1, borderColor: '#E8E0D3' },
-  whenCol: { width: 72, minHeight: 54, borderRadius: 14, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center' },
-  clock: { fontFamily: font.bold, color: '#1E2C26', fontSize: 13 },
+  queueTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
+  queueMeta: { color: '#5E5952', fontFamily: font.medium, fontSize: 13, marginTop: 4, lineHeight: 18 },
+  queueAction: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13, marginTop: 10 },
+  card: {
+    backgroundColor: '#FFFEFB',
+    borderRadius: 16,
+    padding: 12,
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+  },
+  whenCol: {
+    width: 64,
+    minHeight: 72,
+    borderRadius: 12,
+    backgroundColor: '#F3EADF',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+  },
+  whenWeekday: { fontFamily: font.medium, color: '#8A837A', fontSize: 11 },
+  whenDay: { fontFamily: font.bold, color: '#1E2C26', fontSize: 18, marginTop: 1, letterSpacing: -0.3 },
+  whenMonth: { fontFamily: font.medium, color: '#5E5952', fontSize: 11 },
+  clock: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 11, marginTop: 4 },
   body: { flex: 1, minWidth: 0 },
-  ref: { fontFamily: font.medium, color: '#8A837A', letterSpacing: 0.6, marginTop: 4, fontSize: 12 },
-  pill: { flexShrink: 0, backgroundColor: '#D5E6D8', color: '#1E2C26', overflow: 'hidden', borderRadius: 14, paddingHorizontal: 10, paddingVertical: 7, fontFamily: font.semibold, fontSize: 11 },
-  pillBad: { backgroundColor: '#9C4034', color: '#F7F1E8' },
-  pillRate: { backgroundColor: '#F4E0C8', color: '#1E2C26' },
-  service: { fontFamily: font.bold, color: '#1E2C26' },
-  meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular, fontSize: 13 },
-  btn: { alignSelf: 'stretch', alignItems: 'center', justifyContent: 'center', marginTop: 14, backgroundColor: '#1E2C26', borderRadius: 28, minHeight: 50 },
-  btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
-  input: { backgroundColor: '#F7F1E8', borderRadius: 16, borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 16, minHeight: 50, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
-  link: { color: '#1E2C26', fontFamily: font.semibold, marginTop: 12 },
-  dangerLink: { color: '#9C4034', fontFamily: font.semibold, marginTop: 14 },
-  accountBox: { marginTop: 8, marginBottom: 8 },
-  deleteConfirm: { marginTop: 12, backgroundColor: '#FFFEFB', borderRadius: 18, borderWidth: 1, borderColor: '#E8E0D3', padding: 14 },
+  cardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  ref: { fontFamily: font.medium, color: '#8A837A', letterSpacing: 0.4, marginTop: 4, fontSize: 11 },
+  pill: {
+    flexShrink: 0,
+    backgroundColor: 'rgba(30, 44, 38, 0.08)',
+    overflow: 'hidden',
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  pillBad: { backgroundColor: '#9C4034' },
+  pillRate: { backgroundColor: '#F4E0C8' },
+  pillText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 11 },
+  pillTextOn: { color: '#F7F1E8' },
+  service: { flex: 1, minWidth: 0, fontFamily: font.bold, color: '#1E2C26', fontSize: 15 },
+  meta: { color: '#5E5952', marginTop: 3, fontFamily: font.regular, fontSize: 12, lineHeight: 17 },
+  btn: {
+    alignSelf: 'stretch',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+    backgroundColor: '#1E2C26',
+    borderRadius: 14,
+    minHeight: 48,
+  },
+  btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 15 },
+  input: {
+    backgroundColor: '#FFFEFB',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    paddingHorizontal: 14,
+    minHeight: 46,
+    fontFamily: font.regular,
+    color: '#1E2C26',
+    fontSize: 16,
+  },
+  link: { color: '#1E2C26', fontFamily: font.semibold, marginTop: 12, fontSize: 14 },
+  linkMuted: { color: '#5E5952', fontFamily: font.medium, fontSize: 13 },
+  secondaryLink: { alignSelf: 'center', marginTop: 12, paddingVertical: 4 },
+  dangerLink: { color: '#9C4034', fontFamily: font.semibold, fontSize: 14 },
+  accountBox: { marginTop: 16, marginBottom: 8 },
+  accountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#D0C6B6',
+  },
+  accountRowText: { color: '#1E2C26', fontFamily: font.medium, fontSize: 14 },
+  deleteConfirm: {
+    marginTop: 12,
+    backgroundColor: '#FFFEFB',
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    padding: 14,
+  },
   dangerBtn: { backgroundColor: '#9C4034' },
   disabled: { opacity: 0.5 },
   accessory: { backgroundColor: '#EBE3D6', borderTopWidth: 1, borderTopColor: '#E4D8C8', paddingHorizontal: 16, paddingVertical: 10, alignItems: 'flex-end' },
