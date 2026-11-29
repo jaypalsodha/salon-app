@@ -113,11 +113,19 @@ export function walkInNowStart(
 export function isPaymentTaken(booking: { payment_status?: string }) {
   return booking.payment_status === 'collected' || booking.payment_status === 'paid';}
 
-/** Money still owed for visits that already started or finished. Future bookings stay off Still due. */
-export function isMoneyDue(booking: { status?: string; payment_status?: string; start_at?: string }, nowMs = Date.now()) {
-  if (booking.status !== 'confirmed' && booking.status !== 'done') return false;
+/**
+ * Money still owed and ready to collect on Money.
+ * Done unpaid always counts. Scheduled appointments count once start time has passed.
+ * Live-queue / walk-in rows stay off Still due until marked Done (join time is already “past”).
+ */
+export function isMoneyDue(
+  booking: { status?: string; payment_status?: string; start_at?: string; fulfillment?: string },
+  nowMs = Date.now(),
+) {
   if (isPaymentTaken(booking)) return false;
   if (booking.status === 'done') return true;
+  if (booking.status !== 'confirmed') return false;
+  if (booking.fulfillment === 'queue') return false;
   if (!booking.start_at) return false;
   return new Date(booking.start_at).getTime() <= nowMs;
 }

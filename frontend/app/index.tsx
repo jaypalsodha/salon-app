@@ -61,20 +61,20 @@ export default function Welcome() {
 
   if (!ready) {
     return (
-      <SafeAreaView style={styles.boot}>
-        <SalonMark size={40} />
-        <ActivityIndicator color={colors.copper} style={{ marginTop: 20 }} />
+      <SafeAreaView style={styles.boot} edges={['top', 'left', 'right']}>
+        <SalonMark size={36} />
+        <ActivityIndicator color={colors.copper} style={{ marginTop: 16 }} />
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.top}>
         <LanguageSwitcher />
       </View>
       <View style={styles.hero}>
-        <SalonMark size={56} />
+        <SalonMark size={44} />
         <Text style={styles.brand}>{t('welcome.brand')}</Text>
         <Text style={styles.tagline}>{t('welcome.tagline')}</Text>
       </View>
@@ -88,13 +88,13 @@ export default function Welcome() {
           accessibilityLabel={t('welcome.customer')}
         >
           <View style={styles.iconBubble}>
-            <Ionicons name="cut-outline" size={24} color={colors.primary} />
+            <Ionicons name="cut-outline" size={22} color={colors.primary} />
           </View>
           <View style={styles.cardCopy}>
             <Text style={styles.cardTitle}>{t('welcome.customer')}</Text>
             <Text style={styles.cardBody}>{t('welcome.customerHint')}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+          <Ionicons name="chevron-forward" size={18} color="#8A837A" />
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -105,13 +105,13 @@ export default function Welcome() {
           accessibilityLabel={t('welcome.owner')}
         >
           <View style={[styles.iconBubble, styles.iconBubbleOwner]}>
-            <Ionicons name="storefront-outline" size={24} color={colors.ink} />
+            <Ionicons name="storefront-outline" size={22} color={colors.primary} />
           </View>
           <View style={styles.cardCopy}>
-            <Text style={[styles.cardTitle, styles.cardTitleOwner]}>{t('welcome.owner')}</Text>
-            <Text style={[styles.cardBody, styles.cardBodyOwner]}>{t('welcome.ownerHint')}</Text>
+            <Text style={styles.cardTitle}>{t('welcome.owner')}</Text>
+            <Text style={styles.cardBody}>{t('welcome.ownerHint')}</Text>
           </View>
-          <Ionicons name="chevron-forward" size={20} color={colors.ink} />
+          <Ionicons name="chevron-forward" size={18} color="#8A837A" />
         </TouchableOpacity>
       </View>
 
@@ -130,89 +130,92 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: colors.bg,
-    paddingHorizontal: 20,
-    paddingBottom: 24,
+    paddingHorizontal: 16,
+    paddingBottom: 20,
   },
   top: {
     alignItems: 'flex-end',
-    paddingTop: 8,
+    paddingTop: 4,
   },
   hero: {
-    marginTop: 28,
+    marginTop: 20,
     alignItems: 'center',
   },
   brand: {
-    marginTop: 18,
+    marginTop: 14,
     color: colors.primary,
     fontFamily: font.extrabold,
-    fontSize: 36,
-    letterSpacing: -1,
+    fontSize: 32,
+    letterSpacing: -0.8,
   },
   tagline: {
-    marginTop: 6,
+    marginTop: 4,
     color: colors.muted,
     fontFamily: font.medium,
-    fontSize: 16,
+    fontSize: 15,
     textAlign: 'center',
   },
   actions: {
-    marginTop: 40,
-    gap: 14,
+    marginTop: 28,
+    gap: 10,
   },
   primaryCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
+    gap: 12,
     backgroundColor: colors.card,
     borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 22,
-    padding: 18,
-    minHeight: 92,
+    borderColor: '#D0C6B6',
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    minHeight: 76,
   },
   secondaryCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 14,
-    backgroundColor: colors.primary,
-    borderRadius: 22,
-    padding: 18,
-    minHeight: 92,
+    gap: 12,
+    backgroundColor: colors.card,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    borderRadius: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 14,
+    minHeight: 76,
   },
   iconBubble: {
-    width: 48,
-    height: 48,
-    borderRadius: 16,
-    backgroundColor: colors.mint,
+    width: 42,
+    height: 42,
+    borderRadius: 14,
+    backgroundColor: 'rgba(30, 44, 38, 0.08)',
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconBubbleOwner: {
-    backgroundColor: '#2C3B34',
+    backgroundColor: '#F4E0C8',
   },
-  cardCopy: { flex: 1 },
+  cardCopy: { flex: 1, minWidth: 0 },
   cardTitle: {
     color: colors.primary,
-    fontFamily: font.extrabold,
-    fontSize: 18,
-    letterSpacing: -0.3,
+    fontFamily: font.bold,
+    fontSize: 16,
+    letterSpacing: -0.2,
   },
-  cardTitleOwner: { color: colors.ink },
   cardBody: {
-    marginTop: 4,
-    color: colors.muted,
-    fontFamily: font.regular,
-    fontSize: 14,
-    lineHeight: 19,
-  },
-  cardBodyOwner: { color: '#C9C2B7' },
-  footnote: {
-    marginTop: 'auto',
-    textAlign: 'center',
+    marginTop: 3,
     color: colors.muted,
     fontFamily: font.regular,
     fontSize: 13,
     lineHeight: 18,
-    paddingHorizontal: 12,
+  },
+  footnote: {
+    marginTop: 'auto',
+    textAlign: 'center',
+    color: '#8A837A',
+    fontFamily: font.regular,
+    fontSize: 12,
+    lineHeight: 17,
+    paddingHorizontal: 8,
+    paddingTop: 16,
   },
 });

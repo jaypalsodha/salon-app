@@ -160,17 +160,16 @@ export default function QueueTracking() {
     }
   };
 
+  const signedOut = !loading && !entry && error === t('track.signIn');
+  const missing = !loading && !entry && error === t('track.missing');
+
   return (
-    <SafeAreaView style={styles.container}>
-      <ScreenHeader
-        kicker={t('track.kicker')}
-        title={salonName || t('track.yourPlace')}
-        subtitle={entry?.service_name || undefined}
-        fallback="/discover"
-        right={<LanguageSwitcher />}
-      />
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         contentContainerStyle={styles.content}
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        {...(Platform.OS === 'ios' ? { contentInset: { top: 0, left: 0, bottom: 0, right: 0 } } : null)}
         refreshControl={(
           <RefreshControl
             refreshing={refreshing}
@@ -182,8 +181,55 @@ export default function QueueTracking() {
           />
         )}
       >
-        <Banner message={error} />
+        <ScreenHeader
+          padded={false}
+          compact
+          markSize={28}
+          kicker={t('track.kicker')}
+          title={salonName || t('track.yourPlace')}
+          subtitle={entry?.service_name || undefined}
+          fallback="/discover"
+          right={<LanguageSwitcher />}
+        />
+        <Banner message={error && !signedOut && !missing ? error : ''} />
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 24 }} /> : null}
+
+        {signedOut ? (
+          <View style={styles.emptyWrap}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="phone-portrait-outline" size={22} color="#8A837A" />
+            </View>
+            <Text style={styles.emptyTitle}>{t('track.signIn')}</Text>
+            <Text style={styles.emptyBody}>Open Bookings to verify your number, then come back to this place in line.</Text>
+            <TouchableOpacity
+              style={styles.primary}
+              onPress={() => router.push('/bookings')}
+              accessibilityRole="button"
+              accessibilityLabel={t('track.myBookings')}
+            >
+              <Text style={styles.primaryText}>{t('track.myBookings')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {missing ? (
+          <View style={styles.emptyWrap}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="cut-outline" size={22} color="#8A837A" />
+            </View>
+            <Text style={styles.emptyTitle}>{t('track.missing')}</Text>
+            <Text style={styles.emptyBody}>Join again from Discover, or open Bookings for your visits.</Text>
+            <TouchableOpacity
+              style={styles.primary}
+              onPress={() => router.replace('/discover')}
+              accessibilityRole="button"
+              accessibilityLabel={t('track.findAnother')}
+            >
+              <Text style={styles.primaryText}>{t('track.findAnother')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {!loading && entry ? (
           <View style={styles.card} accessibilityRole="summary">
             {salonName ? (
@@ -240,7 +286,7 @@ export default function QueueTracking() {
               </TouchableOpacity>
             ) : null}
 
-            {entry.status === 'done' || entry.status === 'cancelled' ? (
+            {entry.status === 'done' || entry.status === 'cancelled' || entry.status === 'no_show' ? (
               <TouchableOpacity style={styles.primary} onPress={() => router.replace('/discover')} accessibilityRole="button" accessibilityLabel={t('track.findAnother')}>
                 <Text style={styles.primaryText}>{t('track.findAnother')}</Text>
               </TouchableOpacity>
@@ -259,35 +305,60 @@ export default function QueueTracking() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  content: { padding: 20, paddingBottom: 40 },
+  content: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 40 },
+  emptyWrap: {
+    alignItems: 'center',
+    paddingTop: 18,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 16,
+    marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    gap: 6,
+  },
+  emptyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16, textAlign: 'center' },
+  emptyBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 19, textAlign: 'center', marginBottom: 4 },
   card: {
     backgroundColor: '#FFFEFB',
-    borderRadius: 24,
+    borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E8E0D3',
-    padding: 20,
-    marginTop: 8,
+    borderColor: '#D0C6B6',
+    padding: 16,
+    marginTop: 10,
   },
   salonBlock: {
-    marginBottom: 16,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
+    marginBottom: 14,
+    paddingBottom: 14,
+    borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: '#E8E0D3',
   },
   salonLabel: {
-    color: '#9A5724',
-    fontFamily: font.bold,
-    fontSize: 11,
-    letterSpacing: 1.2,
+    color: '#8A837A',
+    fontFamily: font.semibold,
+    fontSize: 10,
+    letterSpacing: 1.1,
     textTransform: 'uppercase',
   },
   salonName: {
     marginTop: 4,
     color: '#1E2C26',
     fontFamily: font.extrabold,
-    fontSize: 22,
+    fontSize: 20,
     letterSpacing: -0.4,
-    lineHeight: 28,
+    lineHeight: 26,
   },
   addressRow: {
     flexDirection: 'row',
@@ -299,13 +370,13 @@ const styles = StyleSheet.create({
     flex: 1,
     color: '#5E5952',
     fontFamily: font.medium,
-    fontSize: 14,
-    lineHeight: 20,
+    fontSize: 13,
+    lineHeight: 19,
   },
   directionsBtn: {
-    marginTop: 14,
-    minHeight: 48,
-    borderRadius: 16,
+    marginTop: 12,
+    minHeight: 44,
+    borderRadius: 14,
     backgroundColor: '#1E2C26',
     flexDirection: 'row',
     alignItems: 'center',
@@ -320,38 +391,40 @@ const styles = StyleSheet.create({
   },
   statusPill: {
     alignSelf: 'flex-start',
-    backgroundColor: '#D5E6D8',
-    borderRadius: 14,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    marginBottom: 12,
+    backgroundColor: 'rgba(30, 44, 38, 0.08)',
+    borderRadius: 12,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    marginBottom: 10,
   },
-  statusText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 13 },
-  hero: { fontFamily: font.extrabold, color: '#1E2C26', fontSize: 28, lineHeight: 34, letterSpacing: -0.6 },
-  meta: { marginTop: 10, color: '#5E5952', fontFamily: font.medium, fontSize: 15, lineHeight: 21 },
-  ref: { marginTop: 8, color: '#8A837A', fontFamily: font.semibold, fontSize: 13 },
-  warn: { marginTop: 12, color: '#9A5724', fontFamily: font.medium, fontSize: 13, lineHeight: 18 },
-  headOut: { marginTop: 10, color: '#1E2C26', fontFamily: font.semibold, fontSize: 14, lineHeight: 20 },
+  statusText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 12 },
+  hero: { fontFamily: font.extrabold, color: '#1E2C26', fontSize: 24, lineHeight: 30, letterSpacing: -0.5 },
+  meta: { marginTop: 8, color: '#5E5952', fontFamily: font.medium, fontSize: 14, lineHeight: 20 },
+  ref: { marginTop: 6, color: '#8A837A', fontFamily: font.semibold, fontSize: 12 },
+  warn: { marginTop: 10, color: '#9A5724', fontFamily: font.medium, fontSize: 13, lineHeight: 18 },
+  headOut: { marginTop: 8, color: '#1E2C26', fontFamily: font.semibold, fontSize: 14, lineHeight: 20 },
   cancelBtn: {
-    marginTop: 22,
-    minHeight: 52,
-    borderRadius: 18,
-    borderWidth: 1.5,
+    marginTop: 18,
+    minHeight: 48,
+    borderRadius: 14,
+    borderWidth: 1,
     borderColor: '#9C4034',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  cancelText: { color: '#9C4034', fontFamily: font.semibold, fontSize: 16 },
+  cancelText: { color: '#9C4034', fontFamily: font.semibold, fontSize: 15 },
   primary: {
-    marginTop: 22,
-    minHeight: 52,
-    borderRadius: 18,
+    marginTop: 14,
+    minHeight: 48,
+    borderRadius: 14,
     backgroundColor: '#1E2C26',
     alignItems: 'center',
     justifyContent: 'center',
+    alignSelf: 'stretch',
+    paddingHorizontal: 16,
   },
-  primaryText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
+  primaryText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 15 },
   disabled: { opacity: 0.45 },
-  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 24, alignSelf: 'flex-start' },
-  link: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 20, alignSelf: 'flex-start' },
+  link: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
 });

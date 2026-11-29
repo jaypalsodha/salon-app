@@ -577,11 +577,13 @@ export default function DayClose() {
         {!loading && (isDay || moneyOnly) && bookings.length > 0 && list.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Text style={styles.emptyTitle}>
-              {moneyOnly ? 'No unpaid visits' : isToday ? 'Nothing finished yet' : 'No finished visits'}
+              {moneyOnly ? 'Nothing to collect' : isToday ? 'Nothing finished yet' : 'No finished visits'}
             </Text>
             <Text style={styles.emptyBody}>
               {moneyOnly
-                ? 'Everyone in this view is paid or still upcoming.'
+                ? dayReport.stillDue > 0
+                  ? `Still due shows ${inr(dayReport.stillDue)}. Finish the visit on Today, then tap Got money.`
+                  : 'Finish a visit on Today, then tap Got money here or on the desk.'
                 : 'Upcoming visits stay on the Today tab until you mark Done or Didn’t come.'}
             </Text>
           </View>
