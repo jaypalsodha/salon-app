@@ -101,6 +101,64 @@ async def list_active_entries(salon_id: str) -> list[dict]:
     return rows
 
 
+def _is_live_queue_booking(booking: dict) -> bool:
+    """Walk-in / app join rows already have queue entries; do not re-import as appointments."""
+    if booking.get("fulfillment") == "queue":
+        return True
+    if booking.get("source") in {"walk_in", "app"}:
+        return True
+    return False
+
+
+def public_upcoming_booking(booking: dict) -> dict:
+    start_at = booking.get("start_at")
+    return {
+        "id": str(booking["_id"]),
+        "booking_id": str(booking["_id"]),
+        "customer_name": booking.get("customer_name") or "Guest",
+        "customer_phone": booking.get("customer_phone") or "",
+        "service_name": booking.get("service_name_snapshot") or "Service",
+        "price_inr": int(booking.get("price_snapshot") or 0),
+        "duration_min": int(booking.get("duration_snapshot") or 30),
+        "start_at": iso_z(start_at),
+        "reference": booking.get("reference"),
+        "status": booking.get("status") or "confirmed",
+    }
+
+
+async def list_upcoming_appointments(salon: dict, *, now: datetime | None = None) -> list[dict]:
+    """
+    Book-for-later visits from now through end of tomorrow (IST) that are not already
+    on the live queue. Today's due slots are also synced into waiting via sync_today_appointments.
+    """
+    from app.routers.bookings import as_utc_naive
+
+    salon_id = str(salon["_id"])
+    now = now or utcnow()
+    ist_now = to_ist(now)
+    day_start_ist = ist_now.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_utc = as_utc_naive(day_start_ist + timedelta(days=2))
+
+    bookings = await db.bookings.find({
+        "salon_id": salon_id,
+        "status": {"$in": ["confirmed", "pending_payment"]},
+        "start_at": {"$gte": now, "$lt": end_utc},
+    }).sort("start_at", 1).to_list(80)
+
+    upcoming: list[dict] = []
+    for booking in bookings:
+        if _is_live_queue_booking(booking):
+            continue
+        active = await db.queue_entries.find_one({
+            "booking_id": str(booking["_id"]),
+            "status": {"$in": list(ACTIVE_STATUSES)},
+        })
+        if active:
+            continue
+        upcoming.append(public_upcoming_booking(booking))
+    return upcoming
+
+
 async def sync_today_appointments(salon: dict) -> None:
     """Ensure today's confirmed appointments appear in the live queue."""
     from app.routers.bookings import as_utc_naive
@@ -120,23 +178,22 @@ async def sync_today_appointments(salon: dict) -> None:
     }).to_list(200)
 
     for booking in bookings:
+        if _is_live_queue_booking(booking):
+            continue
         existing = await db.queue_entries.find_one({"booking_id": str(booking["_id"])})
         if existing:
             continue
-        # Skip if already finished in queue under another link
         service_ids = [booking.get("service_id")] if booking.get("service_id") else []
         duration = int(booking.get("duration_snapshot") or 30)
         start_at = booking.get("start_at") or now
-        status = "waiting"
-        started_at = None
-        if start_at <= now:
-            # Treat overdue/current appointments as waiting until owner taps Start
-            status = "waiting"
+        if isinstance(start_at, datetime) and start_at.tzinfo is not None:
+            start_at = start_at.replace(tzinfo=None)
         doc = {
             "salon_id": salon_id,
             "booking_id": str(booking["_id"]),
-            "status": status,
-            "source": "appointment" if booking.get("source") != "walk_in" else "walk_in",
+            "user_id": str(booking["user_id"]) if booking.get("user_id") is not None else None,
+            "status": "waiting",
+            "source": "appointment",
             "customer_name": booking.get("customer_name") or "Guest",
             "customer_phone": booking.get("customer_phone") or "",
             "service_ids": service_ids,
@@ -144,7 +201,7 @@ async def sync_today_appointments(salon: dict) -> None:
             "price_snapshot": int(booking.get("price_snapshot") or 0),
             "duration_plan_min": duration,
             "joined_at": booking.get("created_at") or start_at,
-            "started_at": started_at,
+            "started_at": None,
             "finished_at": None,
             "reserved_start_at": start_at,
             "estimated_start_at": start_at,
@@ -468,6 +525,7 @@ async def build_owner_queue_payload(salon: dict) -> dict:
         if rating_count
         else None
     )
+    upcoming = await list_upcoming_appointments(salon, now=now)
     return {
         "salon": {
             "id": str(salon["_id"]),
@@ -496,6 +554,7 @@ async def build_owner_queue_payload(salon: dict) -> dict:
         },
         "wait": wait,
         "entries": [public_queue_entry(doc, now=now) for doc in entries],
+        "upcoming": upcoming,
         "needs_payment": [public_queue_entry(doc, now=now) for doc in needs_pay],
         "recent_no_shows": [public_queue_entry(doc, now=now) for doc in recent_no_shows],
         "automation": automation,

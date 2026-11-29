@@ -14,7 +14,7 @@ import { ChipRow } from '../../../components/ChipRow';
 import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { ScreenHeader } from '../../../components/ScreenHeader';
 import { inr } from '../../../lib/ownerDesk';
-import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../../lib/time';
+import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, istDateString, nextDays } from '../../../lib/time';
 import { shortWaitLabel, type WaitInfo } from '../../../lib/waitBadge';
 
 function dialablePhone(phone?: string | null): string | null {
@@ -52,6 +52,19 @@ type QueueEntry = {
 type Service = { id: string; name: string; price_inr: number; duration_min: number };
 type StaffMember = { id: string; name: string; on_leave?: boolean };
 
+type UpcomingBooking = {
+  id: string;
+  booking_id?: string;
+  customer_name: string;
+  customer_phone?: string;
+  service_name?: string;
+  price_inr?: number;
+  duration_min?: number;
+  start_at: string;
+  reference?: string;
+  status?: string;
+};
+
 type QueuePayload = {
   salon: {
     id: string;
@@ -72,6 +85,7 @@ type QueuePayload = {
     accept_joins?: boolean;
   };
   entries: QueueEntry[];
+  upcoming?: UpcomingBooking[];
   needs_payment: QueueEntry[];
   recent_no_shows?: QueueEntry[];
   automation?: { no_shows?: number; leave_now?: number; warnings?: number };
@@ -568,7 +582,9 @@ export default function OwnerDeskToday() {
   );
   const freeChairs = Array.from({ length: chairCount }, (_, i) => i + 1).filter((n) => !busyChairs.has(n));
   const needsPay = data?.needs_payment || [];
+  const upcoming = data?.upcoming || [];
   const recentNoShows = hideRecentNoShows ? [] : (data?.recent_no_shows || []);
+  const todayIst = istDateString(new Date());
   const walkServiceListMax = Math.max(
     160,
     Math.min(320, windowHeight - keyboardHeight - insets.bottom - 340),
@@ -679,7 +695,7 @@ export default function OwnerDeskToday() {
 
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 28 }} /> : null}
 
-        {!loading && salon?.id && entries.length === 0 && needsPay.length === 0 ? (
+        {!loading && salon?.id && entries.length === 0 && needsPay.length === 0 && upcoming.length === 0 ? (
           <View style={styles.emptyWrap}>
             <View style={styles.emptyIcon}>
               <Ionicons name="cut-outline" size={22} color="#8A837A" />
@@ -692,6 +708,38 @@ export default function OwnerDeskToday() {
                   ? t('owner.emptyBusy')
                   : t('owner.emptyOpen')}
             </Text>
+          </View>
+        ) : null}
+
+        {!loading && upcoming.length ? (
+          <View style={styles.upcomingSection}>
+            <Text style={styles.sectionTitle}>{t('owner.comingUp')}</Text>
+            <Text style={styles.sectionHint}>{t('owner.comingUpHint')}</Text>
+            {upcoming.map((visit) => {
+              const whenDay = istDateString(new Date(visit.start_at));
+              const dayLabel = whenDay === todayIst ? t('owner.todayLabel') : formatWhen(visit.start_at).split(',')[0];
+              return (
+                <View key={visit.id} style={[styles.card, styles.cardUpcoming]}>
+                  <View style={styles.cardTop}>
+                    <Text style={styles.cardLabel}>{t('owner.booked')}</Text>
+                    <Text style={styles.cardPrice}>{inr(visit.price_inr || 0)}</Text>
+                  </View>
+                  <Text style={styles.cardName}>{visit.customer_name}</Text>
+                  {visit.reference ? (
+                    <Text style={styles.cardRef}>{t('owner.ref', { ref: visit.reference })}</Text>
+                  ) : null}
+                  <Text style={styles.cardRef}>
+                    {whenDay === todayIst
+                      ? t('owner.bookedFor', { when: formatSlot(visit.start_at) })
+                      : t('owner.bookedFor', { when: formatWhen(visit.start_at) })}
+                  </Text>
+                  <Text style={styles.cardService} numberOfLines={2}>
+                    {dayLabel} · {visit.service_name || 'Service'}
+                    {visit.duration_min ? ` · ${visit.duration_min} min` : ''}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
         ) : null}
 
@@ -2116,6 +2164,8 @@ const styles = StyleSheet.create({
   promptText: { color: '#9A5724', fontFamily: font.semibold, fontSize: 15 },
   promptActions: { flexDirection: 'row', gap: 8 },
   paySection: { marginTop: 14, gap: 4 },
+  upcomingSection: { marginTop: 8, marginBottom: 4, gap: 4 },
+  cardUpcoming: { backgroundColor: '#F7F4EE', borderColor: '#D0C6B6' },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
