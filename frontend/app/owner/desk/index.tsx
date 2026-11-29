@@ -15,6 +15,7 @@ import { LanguageSwitcher } from '../../../components/LanguageSwitcher';
 import { ScreenHeader } from '../../../components/ScreenHeader';
 import { inr } from '../../../lib/ownerDesk';
 import { BOOKING_DAYS_AHEAD, formatSlot, formatWhen, nextDays } from '../../../lib/time';
+import { shortWaitLabel, type WaitInfo } from '../../../lib/waitBadge';
 
 function dialablePhone(phone?: string | null): string | null {
   const digits = String(phone || '').replace(/\D/g, '');
@@ -602,10 +603,11 @@ export default function OwnerDeskToday() {
         <ScreenHeader
           padded={false}
           showBack={false}
-          markSize={30}
+          markSize={28}
+          compact
           kicker={t('owner.kicker')}
           title={salon?.name || 'Your salon'}
-          subtitle={data?.wait ? `${data.wait.wait_min} min · ${data.wait.people_ahead} ahead` : undefined}
+          subtitle={data?.wait ? shortWaitLabel(data.wait as WaitInfo) : undefined}
           right={(
             <View style={styles.headerRight}>
               <LanguageSwitcher />
@@ -614,8 +616,9 @@ export default function OwnerDeskToday() {
                 onPress={() => setProfileMenuOpen(true)}
                 accessibilityRole="button"
                 accessibilityLabel={t('owner.account')}
+                hitSlop={6}
               >
-                <Ionicons name="person-circle-outline" size={22} color="#1E2C26" />
+                <Ionicons name="person-circle-outline" size={20} color="#5E5952" />
               </TouchableOpacity>
             </View>
           )}
@@ -1687,8 +1690,17 @@ export default function OwnerDeskToday() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
   pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, paddingBottom: 110 },
-  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  round: { width: 44, height: 44, borderRadius: 22, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', alignItems: 'center', justifyContent: 'center' },
+  headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  round: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: 'transparent',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   accountModalRoot: { flex: 1 },
   accountBackdrop: { ...StyleSheet.absoluteFill, backgroundColor: 'rgba(30, 44, 38, 0.28)' },
   profileMenu: {

@@ -18,7 +18,7 @@ export type ScreenHeaderProps = {
   onBack?: () => void;
   fallback?: Href;
   right?: ReactNode;
-  /** Extra bottom padding under the header row. */
+  /** Extra-tight bottom padding under the header row. */
   compact?: boolean;
   /** Apply horizontal padding. Set false when the parent already pads. Default true. */
   padded?: boolean;
@@ -27,13 +27,14 @@ export type ScreenHeaderProps = {
 /**
  * Shared in-page header for every non-tab screen:
  * [Back?] [Mark?] [kicker / title / subtitle] [right?]
+ * Density matches Discover’s quieter brand chrome.
  */
 export function ScreenHeader({
   title,
   kicker,
   subtitle,
   showMark = true,
-  markSize = 30,
+  markSize = 28,
   showBack = true,
   backLabel = 'Back',
   onBack,
@@ -61,9 +62,9 @@ export function ScreenHeader({
             onPress={go}
             accessibilityRole="button"
             accessibilityLabel={backLabel}
-            hitSlop={4}
+            hitSlop={6}
           >
-            <Ionicons name="chevron-back" size={20} color={colors.primary} />
+            <Ionicons name="chevron-back" size={18} color={colors.primary} />
           </TouchableOpacity>
         ) : null}
         {showMark ? <SalonMark size={markSize} /> : null}
@@ -79,24 +80,41 @@ export function ScreenHeader({
 }
 
 const styles = StyleSheet.create({
-  wrap: { paddingHorizontal: 20, paddingTop: 4, paddingBottom: 8 },
-  wrapCompact: { paddingBottom: 4 },
+  wrap: { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 6 },
+  wrapCompact: { paddingBottom: 2 },
   wrapFlush: { paddingHorizontal: 0 },
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 52, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', minHeight: 44, gap: 8 },
   back: {
-    width: 42,
-    height: 42,
-    borderRadius: 16,
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     backgroundColor: colors.card,
-    borderWidth: 1,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   copy: { flex: 1, minWidth: 0 },
-  kicker: { color: colors.copper, fontFamily: font.bold, fontSize: 11, letterSpacing: 1.4 },
-  title: { color: colors.primary, fontFamily: font.extrabold, fontSize: 24, letterSpacing: -0.5, marginTop: 2 },
-  titleSolo: { fontSize: 20, marginTop: 0, fontFamily: font.bold, letterSpacing: -0.3 },
-  subtitle: { color: colors.muted, fontFamily: font.medium, fontSize: 13, marginTop: 2 },
-  right: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  kicker: {
+    color: colors.muted,
+    fontFamily: font.semibold,
+    fontSize: 10,
+    letterSpacing: 1.1,
+    textTransform: 'uppercase',
+  },
+  title: {
+    color: colors.primary,
+    fontFamily: font.bold,
+    fontSize: 20,
+    letterSpacing: -0.4,
+    marginTop: 1,
+  },
+  titleSolo: {
+    fontSize: 18,
+    marginTop: 0,
+    fontFamily: font.bold,
+    letterSpacing: -0.3,
+  },
+  subtitle: { color: colors.muted, fontFamily: font.regular, fontSize: 12, marginTop: 1 },
+  right: { flexDirection: 'row', alignItems: 'center', gap: 6 },
 });

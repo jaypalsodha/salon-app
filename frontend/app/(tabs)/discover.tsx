@@ -262,7 +262,7 @@ export default function Discover() {
         <View style={styles.header} onLayout={onBrandLayout}>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={styles.brandRow}>
-              <SalonMark size={34} />
+              <SalonMark size={28} />
               <Text style={styles.wordmark}>{t('discover.wordmark')}</Text>
             </View>
             <Text style={styles.lede}>{lede}</Text>
@@ -491,10 +491,10 @@ export default function Discover() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
   shell: { flex: 1, position: 'relative' },
-  header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 8, alignItems: 'flex-start', gap: 12 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 6, alignItems: 'flex-start', gap: 10 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  wordmark: { fontSize: 24, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
-  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 2, paddingRight: 4 },
+  wordmark: { fontSize: 22, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.6 },
+  lede: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 2, paddingRight: 4 },
   headerRight: { alignItems: 'flex-end', gap: 6, flexShrink: 0, paddingTop: 4 },
   forSalons: {
     flexDirection: 'row',

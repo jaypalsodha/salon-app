@@ -213,13 +213,13 @@ export default function Bookings() {
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
       >
         <View style={styles.heading}>
-          <SalonMark size={34} />
+          <SalonMark size={28} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={styles.kicker}>YOUR VISITS</Text>
             <Text style={styles.title}>My bookings</Text>
+            <Text style={styles.subtitle}>Appointments and visits, all in one place.</Text>
           </View>
         </View>
-        <Text style={styles.subtitle}>Appointments and visits, all in one place.</Text>
         {signedIn ? (
           <View style={styles.segment}>
             {(['upcoming', 'past'] as const).map((key) => (
@@ -421,16 +421,23 @@ export default function Bookings() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  listContent: { paddingHorizontal: 16, paddingTop: 10, paddingBottom: 32 },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  kicker: { color: '#9A5724', fontFamily: font.bold, fontSize: 11, letterSpacing: 1.5, marginBottom: 2 },
-  title: { fontSize: 26, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
-  subtitle: { color: '#5E5952', fontFamily: font.regular, marginTop: 4, marginBottom: 4 },
-  segment: { flexDirection: 'row', backgroundColor: '#EBE3D6', borderRadius: 20, padding: 4, marginTop: 10, marginBottom: 2 },
-  segmentBtn: { flex: 1, minHeight: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  segmentOn: { backgroundColor: '#1E2C26' },
-  segmentText: { color: '#1E2C26', fontFamily: font.semibold },
-  segmentTextOn: { color: '#F7F1E8' },
+  listContent: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32 },
+  heading: { flexDirection: 'row', alignItems: 'flex-start', gap: 8, marginBottom: 2 },
+  kicker: { color: '#5E5952', fontFamily: font.semibold, fontSize: 10, letterSpacing: 1.1, textTransform: 'uppercase' },
+  title: { fontSize: 20, fontFamily: font.bold, color: '#1E2C26', letterSpacing: -0.4, marginTop: 1 },
+  subtitle: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 1 },
+  segment: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(30, 44, 38, 0.06)',
+    borderRadius: 12,
+    padding: 2,
+    marginTop: 10,
+    marginBottom: 2,
+  },
+  segmentBtn: { flex: 1, minHeight: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  segmentOn: { backgroundColor: '#FFFEFB' },
+  segmentText: { color: '#8A837A', fontFamily: font.medium, fontSize: 13 },
+  segmentTextOn: { color: '#1E2C26', fontFamily: font.semibold },
   emptyWrap: {
     alignItems: 'center',
     paddingTop: 18,

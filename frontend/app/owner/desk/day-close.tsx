@@ -299,6 +299,7 @@ export default function DayClose() {
           padded={false}
           showBack={false}
           markSize={28}
+          compact
           kicker={isDay ? 'DAY TOTAL' : 'MONTH TOTAL'}
           title="Money"
           subtitle={salonName || undefined}
