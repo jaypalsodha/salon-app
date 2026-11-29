@@ -2,8 +2,9 @@
 
 Owner/operator runbook to go from **local polish** → **neighbourhood pilot** → **public Discover / stores**.
 
-Related: `PRODUCTION_OPS.md`, `docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`,
-`docs/marketing/OWNER_ONE_PAGER.md`, `docs/marketing/CUSTOMER_LANDING.md`.
+Related: `PRODUCTION_OPS.md`, `docs/MSG91_SETUP.md`, `docs/E2E_SMOKE.md`,
+`docs/STORE_EAS.md`, `docs/marketing/OWNER_ONE_PAGER.md`,
+`docs/marketing/CUSTOMER_LANDING.md`.
 
 **Rule:** Do not flip production public booking until real OTP is live and
 `ALLOW_UNVERIFIED_GUEST_AUTH=false`. Soft pilot = owners + QR + invite / area only.
@@ -20,7 +21,7 @@ Related: `PRODUCTION_OPS.md`, `docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`,
 | 3 | Recruit 5–10 salons in one pocket | **Needs you** | Founder |
 | 4 | Soft landing / QR / Instagram for that pocket | **Kit ready** (`docs/marketing/INSTAGRAM_KIT.md` + 4 Reels); claim `@spalon.app`; **host URL TBD** | Founder + Dev |
 | 5 | Production host + Mongo + probes | **Needs your host choice** | Founder + Dev |
-| 6 | Real OTP (MSG91) + guest auth off | **Needs MSG91 keys; ask to wire** | Founder + Dev |
+| 6 | Real OTP (MSG91) + guest auth off | **Wiring + docs ready; needs your MSG91 keys / DLT** (`docs/MSG91_SETUP.md`) | Founder + Dev |
 | 7 | EAS / store submit | After pilot weeks | Founder + Dev |
 | 8 | Optional first-visit credit promo | After density + OTP | Product |
 
@@ -114,17 +115,20 @@ Follow `PRODUCTION_OPS.md`. Fill:
 
 ---
 
-## Phase 5 — OTP go-live (ask before wiring)
+## Phase 5 — OTP go-live
 
-Only when you say to turn on SMS:
+Adapter + setup guide are in the repo. Follow **`docs/MSG91_SETUP.md`**.
 
-- [ ] MSG91 account + templates approved
-- [ ] `SMS_PROVIDER=msg91`, secrets in host env
+- [ ] MSG91 account + India DLT + sender approved
+- [ ] OTP template with `##OTP##` approved; Template ID copied
+- [ ] `SMS_PROVIDER=msg91`, secrets in host env (not git / not chat if avoidable)
 - [ ] `OTP_AUTH_ENABLED=true`, `OTP_DEV_FIXED_CODE` empty
 - [ ] Guest auth stays **false**
-- [ ] Test on real handset (Send code → SMS → join)
+- [ ] `python3 scripts/smoke_msg91.py --phone 98XXXXXXXX` OK
+- [ ] In-app: Send code → SMS → verify → join / book
+- [ ] `/api/config`: `sms_provider=msg91`, `sms_ready=true`
 
-Until then: pilot with stub locally; production customer booking stays invite/owner-assisted.
+Until keys are live: pilot with stub locally; production customer booking stays invite/owner-assisted.
 
 ---
 
@@ -154,7 +158,8 @@ Reply with these when ready (do not paste live secrets into chat if avoidable �
 2. **Landing host** preference (Carrd / Cloudflare Pages / your domain)  
 3. **Production host + Mongo** choice (Fly/Railway/Render/VPS + Atlas)  
 4. **Monitored SUPPORT_EMAIL** inbox  
-5. When you want SMS: **MSG91** auth key + sender/template IDs (ask to wire)  
+5. For SMS: follow `docs/MSG91_SETUP.md`; put **MSG91** auth key + OTP template ID in host env, then tell us to smoke on a test phone  
+
 6. Apple / Google developer accounts when ready for EAS  
 
 ## Decision log

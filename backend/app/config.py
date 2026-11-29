@@ -138,6 +138,16 @@ class Settings(BaseSettings):
             if errors:
                 raise ValueError("Invalid production configuration: " + "; ".join(errors))
             return self
+        # Development/test: if someone switches to msg91, require credentials up front.
+        sms_provider = (self.SMS_PROVIDER or "stub").strip().lower()
+        if sms_provider == "msg91":
+            if not (self.MSG91_AUTH_KEY or "").strip() or not (self.MSG91_OTP_TEMPLATE_ID or "").strip():
+                raise ValueError(
+                    "SMS_PROVIDER=msg91 requires MSG91_AUTH_KEY and MSG91_OTP_TEMPLATE_ID "
+                    "(see docs/MSG91_SETUP.md)"
+                )
+        elif sms_provider not in {"stub", ""}:
+            raise ValueError("SMS_PROVIDER must be stub or msg91")
         self.JWT_SECRET = _local_jwt_secret(self.JWT_SECRET)
         return self
 

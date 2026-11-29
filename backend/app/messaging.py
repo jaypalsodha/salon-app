@@ -105,6 +105,10 @@ async def deliver_email(
     return result
 
 
+def msg91_configured() -> bool:
+    return bool((settings.MSG91_AUTH_KEY or "").strip() and (settings.MSG91_OTP_TEMPLATE_ID or "").strip())
+
+
 async def _msg91_send_otp(*, phone: str, code: str) -> DeliveryResult:
     authkey = (settings.MSG91_AUTH_KEY or "").strip()
     template_id = (settings.MSG91_OTP_TEMPLATE_ID or "").strip()
@@ -118,11 +122,17 @@ async def _msg91_send_otp(*, phone: str, code: str) -> DeliveryResult:
 
     mobile = india_e164(phone)
     # Pass our OTP so Spalon remains source of truth for hash/verify.
+    # Align expiry with OTP_CODE_TTL_SEC (MSG91 wants minutes, min 1).
+    ttl_sec = max(60, int(settings.OTP_CODE_TTL_SEC or 300))
+    otp_expiry_min = max(1, min(10080, (ttl_sec + 59) // 60))
     url = "https://control.msg91.com/api/v5/otp"
     params = {
         "template_id": template_id,
         "mobile": mobile,
         "otp": code,
+        "otp_length": str(len(code) if 4 <= len(code) <= 9 else 6),
+        "otp_expiry": str(otp_expiry_min),
+        "realTimeResponse": "1",
     }
     headers = {
         "authkey": authkey,

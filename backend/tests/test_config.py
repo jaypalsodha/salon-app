@@ -92,6 +92,27 @@ class ProductionSettingsTests(unittest.TestCase):
         settings = self.production_settings(OTP_AUTH_ENABLED=False, SMS_PROVIDER="stub", OTP_DEV_FIXED_CODE="")
         self.assertFalse(settings.OTP_AUTH_ENABLED)
 
+    def test_development_msg91_requires_credentials(self):
+        with self.assertRaises(ValidationError):
+            Settings(ENVIRONMENT="development", SMS_PROVIDER="msg91")
+        with self.assertRaises(ValidationError):
+            Settings(
+                ENVIRONMENT="development",
+                SMS_PROVIDER="msg91",
+                MSG91_AUTH_KEY="key",
+            )
+        settings = Settings(
+            ENVIRONMENT="development",
+            SMS_PROVIDER="msg91",
+            MSG91_AUTH_KEY="key",
+            MSG91_OTP_TEMPLATE_ID="tmpl",
+        )
+        self.assertEqual(settings.SMS_PROVIDER, "msg91")
+
+    def test_rejects_unknown_sms_provider(self):
+        with self.assertRaises(ValidationError):
+            Settings(ENVIRONMENT="development", SMS_PROVIDER="twilio")
+
     def test_development_admin_requires_local_database_and_long_password(self):
         Settings(
             DEV_ADMIN_EMAIL="admin@example.com",

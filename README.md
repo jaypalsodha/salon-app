@@ -129,9 +129,10 @@ build profiles, and store assets); confirm every salon listing is accurate and
 approved; and test booking, cancellation, payments, and accessibility on real
 devices.
 
-Launch helpers (SMS/MSG91 stays last until you ask):
+Launch helpers:
 
 - `PRODUCTION_OPS.md` — production env, hosting sketch, monitoring, backups
+- `docs/MSG91_SETUP.md` + `scripts/smoke_msg91.py` — real SMS OTP (MSG91) go-live
 - `backend/.env.production.example` — closed auth defaults for production
 - `docs/E2E_SMOKE.md` + `scripts/smoke_api.py` — API smoke + manual checklists
 - `docs/STORE_EAS.md` + `frontend/eas.json` — store / EAS prep

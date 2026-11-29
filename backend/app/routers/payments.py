@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request, HTTPException
 from app.database import db
 from app.config import settings
+from app.messaging import msg91_configured, sms_provider
 from datetime import datetime
 import hmac
 import hashlib
@@ -22,6 +23,9 @@ def payments_enabled() -> bool:
 @router.get("/config")
 async def public_config():
     online = payments_enabled()
+    provider = sms_provider()
+    # sms_ready: stub is always "ready" for local; msg91 needs keys present.
+    sms_ready = provider == "stub" or (provider == "msg91" and msg91_configured())
     return {
         "payments_enabled": online,
         "payment_promise": "online_available" if online else "pay_at_salon",
@@ -29,7 +33,8 @@ async def public_config():
         "support_email": str(settings.SUPPORT_EMAIL),
         "guest_booking_enabled": settings.ALLOW_UNVERIFIED_GUEST_AUTH,
         "otp_auth_enabled": bool(settings.OTP_AUTH_ENABLED),
-        "sms_provider": (settings.SMS_PROVIDER or "stub").strip().lower(),
+        "sms_provider": provider,
+        "sms_ready": sms_ready,
         "google_auth_enabled": bool(settings.ALLOW_EMERGENT_GOOGLE_AUTH),
         "salon_signup_enabled": (
             settings.ALLOW_SALON_SELF_SIGNUP or settings.SALON_INVITES_ENABLED

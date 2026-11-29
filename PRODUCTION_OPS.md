@@ -6,6 +6,7 @@ you explicitly ask for it.** Until then keep `OTP_AUTH_ENABLED=false` in
 production and run owner-only / invite-only flows.
 
 Related docs: `docs/PILOT_LAUNCH.md` (sequenced pilot → public),
+`docs/MSG91_SETUP.md` (SMS OTP account → DLT → template → smoke),
 `docs/E2E_SMOKE.md`, `docs/STORE_EAS.md`, `docs/marketing/`,
 `backend/.env.production.example`.
 
@@ -133,11 +134,15 @@ Public customer booking remains blocked in production until verified sign-in
 
 ## SMS OTP (MSG91) when enabling public booking
 
+**Full founder steps:** `docs/MSG91_SETUP.md` (account → India DLT → `##OTP##`
+template → env → `scripts/smoke_msg91.py` → in-app verify).
+
 Customer phone OTP is stubbed locally (`SMS_PROVIDER=stub`). Before turning on
 public verified join/book in production:
 
-1. Create an MSG91 account and an **OTP template** that includes `##OTP##`.
-2. Set production env:
+1. Create an MSG91 account; complete India **DLT** + sender header; create an
+   **OTP template** that includes `##OTP##` and wait for approval.
+2. Set production env (host secrets — never commit):
    - `OTP_AUTH_ENABLED=true`
    - `OTP_DEV_FIXED_CODE=` (empty)
    - `SMS_PROVIDER=msg91`
@@ -145,17 +150,21 @@ public verified join/book in production:
    - `MSG91_OTP_TEMPLATE_ID=...`
    - `SMS_COUNTRY_CODE=91` (India)
 3. Keep `ALLOW_UNVERIFIED_GUEST_AUTH=false`.
-4. Smoke: request OTP to a real handset → verify code → join queue / book.
-5. Owner forgot-password still uses `EMAIL_PROVIDER=stub` (notification_log only)
+4. Smoke: `python3 scripts/smoke_msg91.py --phone 98XXXXXXXX`, then in-app
+   Send code → SMS → verify → join queue / book.
+5. Confirm `GET /api/config` shows `sms_provider=msg91`, `sms_ready=true`,
+   `otp_auth_enabled=true`, `guest_booking_enabled=false`.
+6. Owner forgot-password still uses `EMAIL_PROVIDER=stub` (notification_log only)
    until an ESP/SMTP sender is implemented; do not rely on it for production
    owner recovery without a monitored process.
 
 Production config rejects stub SMS when OTP is enabled, and rejects a fixed
-dev OTP code.
+dev OTP code. Development/test with `SMS_PROVIDER=msg91` also requires both keys.
 
 ## Still deferred (wait for explicit ask)
 
-- Live MSG91 credentials + real-handset OTP verification batch (**SMS last**)
+- Live MSG91 credentials + real-handset OTP verification batch (wiring + docs
+  ready; needs your approved template + auth key — see `docs/MSG91_SETUP.md`)
 - Owner password-reset email ESP/SMTP
 - Leave-now / your-turn push or WhatsApp
 - Razorpay live payments and refunds
