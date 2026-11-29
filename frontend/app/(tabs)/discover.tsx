@@ -194,27 +194,27 @@ export default function Discover() {
     if (next > 0) setToolsHeight(next);
   }, []);
 
+  // Native driver keeps the sticky dock in lockstep with rubber-band / pull-to-refresh
+  // (JS-thread `top` updates were desyncing and shaking search + cards).
   const onScroll = useMemo(
     () => Animated.event(
       [{ nativeEvent: { contentOffset: { y: scrollY } } }],
-      { useNativeDriver: false },
+      { useNativeDriver: true },
     ),
     [scrollY],
   );
 
-  // Stick under the brand while scrolling up; follow rubber-band / pull-to-refresh
-  // when y < 0 so the dock does not cover For salons + LanguageSwitcher.
-  const toolsTop = useMemo(
-    () => {
-      const brand = Math.max(brandHeight, 1);
-      return scrollY.interpolate({
-        inputRange: [0, brand],
-        outputRange: [brand, 0],
-        extrapolateLeft: 'extend',
-        extrapolateRight: 'clamp',
-      });
-    },
-    [scrollY, brandHeight],
+  const brandOffset = Math.max(brandHeight, 1);
+  // Rest under the brand (top: brandOffset). Translate up as the brand scrolls away;
+  // extend left so pull-down moves the dock with the header instead of covering it.
+  const toolsTranslateY = useMemo(
+    () => scrollY.interpolate({
+      inputRange: [0, brandOffset],
+      outputRange: [0, -brandOffset],
+      extrapolateLeft: 'extend',
+      extrapolateRight: 'clamp',
+    }),
+    [scrollY, brandOffset],
   );
 
   return (
@@ -241,7 +241,13 @@ export default function Discover() {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         contentInset={Platform.OS === 'ios' ? { top: 0, left: 0, right: 0, bottom: 0 } : undefined}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
+        refreshControl={(
+          <RefreshControl
+            refreshing={refreshing}
+            progressViewOffset={brandOffset}
+            onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }}
+          />
+        )}
       >
         <View style={styles.header} onLayout={onBrandLayout}>
           <View style={{ flex: 1, minWidth: 0 }}>
@@ -383,7 +389,13 @@ export default function Discover() {
         </View>
       </Animated.ScrollView>
       <Animated.View
-        style={[styles.toolsDock, { top: toolsTop }]}
+        style={[
+          styles.toolsDock,
+          {
+            top: brandOffset,
+            transform: [{ translateY: toolsTranslateY }],
+          },
+        ]}
         onLayout={onToolsLayout}
         pointerEvents="box-none"
       >
