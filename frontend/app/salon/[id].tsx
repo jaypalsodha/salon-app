@@ -483,7 +483,7 @@ export default function SalonDetail() {
 
   if (loading) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
         <Stack.Screen options={{ headerShown: false, title: 'Salon' }} />
         <ScreenHeader title="Salon" fallback="/discover" />
         <ActivityIndicator style={{ marginTop: 24 }} color="#1E2C26" />
@@ -493,7 +493,7 @@ export default function SalonDetail() {
 
   if (!salon) {
     return (
-      <SafeAreaView style={styles.container}>
+      <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
         <Stack.Screen options={{ headerShown: false, title: 'Salon' }} />
         <ScreenHeader title="Salon" fallback="/discover" />
         <View style={{ paddingHorizontal: 20 }}>
@@ -539,12 +539,12 @@ export default function SalonDetail() {
   const effectiveMode = acceptJoins ? visitMode : 'later';
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <Stack.Screen options={{ headerShown: false, title: salon.name || 'Salon' }} />
       <ScrollView
         ref={scrollRef}
         style={{ flex: 1 }}
-        contentContainerStyle={{ paddingBottom: 24 }}
+        contentContainerStyle={{ paddingBottom: 16 }}
       >
         <View>
           <Image source={{ uri: salon.photo_url }} style={styles.photo} />
@@ -934,7 +934,7 @@ export default function SalonDetail() {
         </View>
       </ScrollView>
 
-      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
         <View style={styles.barCopy}>
           <Text style={styles.barTitle} numberOfLines={1}>{selectedService ? selectedService.name : t('salon.chooseService')}</Text>
           <Text style={styles.barSub} numberOfLines={1}>
@@ -1543,6 +1543,7 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingHorizontal: 16,
     paddingTop: 10,
+    paddingBottom: 8,
     backgroundColor: '#FFFEFB',
     borderTopWidth: StyleSheet.hairlineWidth,
     borderColor: '#E8E0D3',
