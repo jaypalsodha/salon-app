@@ -45,6 +45,7 @@ const hi: Dict = {
   'wait.min': '~{n} मिनट इंतज़ार',
   'wait.minAhead': '~{n} मि · {ahead} आगे',
   'wait.aheadOnly': '{ahead} आगे',
+  'wait.ready': 'कोई इंतज़ार नहीं',
   'wait.range': '~{low}–{high} मि',
   'wait.joinLive': '{ahead} आगे · कतार में जुड़ें',
   'wait.busyLater': 'व्यस्त — बाद में बुक करें',

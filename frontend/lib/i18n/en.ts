@@ -45,6 +45,7 @@ const en: Dict = {
   'wait.min': '~{n} min wait',
   'wait.minAhead': '~{n} min · {ahead} ahead',
   'wait.aheadOnly': '{ahead} ahead',
+  'wait.ready': 'No wait',
   'wait.range': '~{low}–{high} min',
   'wait.joinLive': '{ahead} ahead · join the live queue',
   'wait.busyLater': 'Busy — book for later',

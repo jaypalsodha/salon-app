@@ -110,7 +110,17 @@ export default function Discover() {
     : t('discover.ledeNear', { place });
   const needle = query.trim().toLowerCase();
   const filtered = salons.filter((salon) => {
-    if (category === 'Saved' && !saved.includes(salon.id)) return false;
+    if (category === 'Saved') {
+      if (!saved.includes(salon.id)) return false;
+    } else if (category !== 'All') {
+      const cats = Array.isArray(salon.categories)
+        ? salon.categories.map((c: unknown) => String(c).toLowerCase())
+        : [];
+      const want = category.toLowerCase();
+      if (!cats.some((c: string) => c === want || c.includes(want) || want.includes(c))) {
+        return false;
+      }
+    }
     if (!needle) return true;
     const searchable = [
       String(salon.name || ''),
@@ -263,9 +273,10 @@ export default function Discover() {
               onPress={() => { void goToSalonOwner(); }}
               accessibilityRole="button"
               accessibilityLabel={t('discover.switchRole')}
+              hitSlop={8}
             >
-              <Ionicons name="storefront-outline" size={15} color="#1E2C26" />
               <Text style={styles.forSalonsText}>{t('discover.forSalons')}</Text>
+              <Ionicons name="chevron-forward" size={13} color="#5E5952" />
             </TouchableOpacity>
             <LanguageSwitcher />
           </View>
@@ -448,10 +459,7 @@ export default function Discover() {
                   <Text style={category === c ? styles.chipTextActive : styles.chipText}>{c}</Text>
                 </TouchableOpacity>
               ))}
-            </ChipRow>
-          </View>
-          <View style={styles.sortRow}>
-            <View style={styles.sortTrack} accessibilityRole="tablist">
+              <View style={styles.chipDivider} accessible={false} />
               {([
                 { id: 'near' as const, label: t('discover.sortNear'), icon: 'navigate-outline' as const },
                 { id: 'rated' as const, label: t('discover.sortRated'), icon: 'star-outline' as const },
@@ -460,18 +468,18 @@ export default function Discover() {
                 return (
                   <TouchableOpacity
                     key={item.id}
-                    style={[styles.sortSeg, on && styles.sortSegOn]}
+                    style={[styles.chip, styles.sortChip, on && styles.chipActive]}
                     onPress={() => { void chooseSort(item.id); }}
-                    accessibilityRole="tab"
+                    accessibilityRole="button"
                     accessibilityState={{ selected: on }}
                     accessibilityLabel={item.label}
                   >
                     <Ionicons name={item.icon} size={12} color={on ? '#1E2C26' : '#8A837A'} />
-                    <Text style={[styles.sortSegText, on && styles.sortSegTextOn]}>{item.label}</Text>
+                    <Text style={on ? styles.chipTextActive : styles.chipText}>{item.label}</Text>
                   </TouchableOpacity>
                 );
               })}
-            </View>
+            </ChipRow>
           </View>
         </View>
       </Animated.View>
@@ -487,19 +495,15 @@ const styles = StyleSheet.create({
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   wordmark: { fontSize: 24, fontFamily: font.extrabold, color: '#1E2C26', letterSpacing: -0.8 },
   lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 2, paddingRight: 4 },
-  headerRight: { alignItems: 'flex-end', gap: 8, flexShrink: 0, paddingTop: 4 },
+  headerRight: { alignItems: 'flex-end', gap: 6, flexShrink: 0, paddingTop: 4 },
   forSalons: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: '#E8EFE9',
-    borderWidth: 1,
-    borderColor: '#C9D9CD',
-    borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
+    gap: 2,
+    paddingVertical: 4,
+    paddingLeft: 4,
   },
-  forSalonsText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
+  forSalonsText: { color: '#5E5952', fontFamily: font.medium, fontSize: 12 },
   switchRole: {
     marginTop: 22,
     alignSelf: 'flex-start',
@@ -550,33 +554,18 @@ const styles = StyleSheet.create({
     borderColor: '#E8E0D3',
   },
   locBtnOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
-  filters: { marginBottom: 4 },
-  sortRow: {
-    marginTop: 2,
-    marginHorizontal: 16,
-    flexDirection: 'row',
-    alignItems: 'center',
+  filters: { marginBottom: 2 },
+  chipDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 16,
+    backgroundColor: '#D5CBBC',
+    marginHorizontal: 6,
+    alignSelf: 'center',
   },
-  sortTrack: {
+  sortChip: {
     flexDirection: 'row',
-    alignItems: 'center',
-    alignSelf: 'flex-start',
-    gap: 2,
-    padding: 2,
-    borderRadius: 10,
-    backgroundColor: 'rgba(30, 44, 38, 0.06)',
-  },
-  sortSeg: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 4,
-    minHeight: 26,
-    paddingHorizontal: 10,
-    borderRadius: 8,
   },
-  sortSegOn: { backgroundColor: '#FFFEFB' },
-  sortSegText: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
-  sortSegTextOn: { color: '#1E2C26', fontFamily: font.semibold },
   list: { flex: 1 },
   listContent: { paddingBottom: 28 },
   footerPad: { paddingHorizontal: 16, paddingBottom: 8 },
@@ -597,6 +586,7 @@ const styles = StyleSheet.create({
     marginRight: 2,
     alignItems: 'center',
     justifyContent: 'center',
+    flexDirection: 'row',
   },
   chipActive: { backgroundColor: 'rgba(30, 44, 38, 0.1)' },
   chipText: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },

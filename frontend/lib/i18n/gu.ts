@@ -45,6 +45,7 @@ const gu: Dict = {
   'wait.min': '~{n} મિનિટ રાહ',
   'wait.minAhead': '~{n} મિ · {ahead} આગળ',
   'wait.aheadOnly': '{ahead} આગળ',
+  'wait.ready': 'રાહ નથી',
   'wait.range': '~{low}–{high} મિ',
   'wait.joinLive': '{ahead} આગળ · કતારમાં જોડાઓ',
   'wait.busyLater': 'વ્યસ્ત — પછી બુક કરો',

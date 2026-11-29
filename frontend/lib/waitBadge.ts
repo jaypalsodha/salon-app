@@ -28,11 +28,11 @@ export function asWaitBadge(value: unknown): WaitBadge {
   return 'grey';
 }
 
-/** Honest wait minutes: never claim ~0 when people are still ahead. */
+/** Honest wait minutes: never surface "~0 min wait". */
 function displayWaitMin(wait: WaitInfo): number | null {
   if (typeof wait.wait_min !== 'number') return null;
-  const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
-  if (wait.wait_min <= 0 && ahead > 0) return null;
+  // Zero (or negative) minutes is dishonest as "~0 min" — use ready / ahead copy.
+  if (wait.wait_min <= 0) return null;
   return wait.wait_min;
 }
 
@@ -42,12 +42,20 @@ export function shortWaitLabel(wait?: WaitInfo | null): string {
   if (wait.live_status === 'closed') return t('wait.closed');
   if (wait.live_status === 'busy') return t('wait.busy');
   if (wait.confidence === 'low' && wait.wait_min_low != null && wait.wait_min_high != null) {
+    const low = Number(wait.wait_min_low);
+    const high = Number(wait.wait_min_high);
+    if (low <= 0 && high <= 0) {
+      const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
+      if (ahead > 0) return t('wait.aheadOnly', { ahead });
+      return t('wait.ready');
+    }
     return t('wait.range', { low: wait.wait_min_low, high: wait.wait_min_high });
   }
   const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
   const mins = displayWaitMin(wait);
-  if (mins == null && ahead > 0) return t('wait.aheadOnly', { ahead });
+  if (ahead > 0) return t('wait.aheadOnly', { ahead });
   if (mins != null) return t('wait.min', { n: mins });
+  if (typeof wait.wait_min === 'number' && wait.wait_min <= 0) return t('wait.ready');
   return t('wait.unknown');
 }
 
@@ -55,13 +63,12 @@ export function floatWaitLabel(wait?: WaitInfo | null, fallbackOpen?: string): s
   if (!wait) return fallbackOpen || t('discover.explore');
   if (wait.live_status === 'closed') return t('wait.closed');
   if (wait.live_status === 'busy') return t('wait.busy');
-  const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : null;
+  const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
   const mins = displayWaitMin(wait);
-  if (ahead != null && ahead > 0) {
-    if (mins == null) return t('wait.aheadOnly', { ahead });
-    return t('wait.minAhead', { n: mins, ahead });
-  }
+  // Prefer people-ahead on Discover floats; skip "~0 min wait".
+  if (ahead > 0) return t('wait.aheadOnly', { ahead });
   if (mins != null) return t('wait.min', { n: mins });
+  if (typeof wait.wait_min === 'number' && wait.wait_min <= 0) return t('wait.ready');
   return shortWaitLabel(wait);
 }
 
