@@ -19,7 +19,6 @@ import { requestOtp, verifyOtp } from '../../lib/otpAuth';
 import { Banner } from '../../components/Banner';
 import { LanguageSwitcher } from '../../components/LanguageSwitcher';
 import { ScreenHeader } from '../../components/ScreenHeader';
-import { SalonMark } from '../../components/SalonMark';
 
 function slotClock(iso: string) {
   return new Intl.DateTimeFormat('en-US', {
@@ -116,6 +115,7 @@ export default function SalonDetail() {
   const phoneRef = useRef<ComponentRef<typeof TextInput>>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const timeY = useRef(0);
+  const servicesY = useRef(0);
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
   const days = nextDays(BOOKING_DAYS_AHEAD + 1);
@@ -543,28 +543,27 @@ export default function SalonDetail() {
         <View style={styles.content}>
           <View style={styles.salonInfoCard}>
             <View style={styles.nameRow}>
-              <SalonMark size={30} />
-              <Text style={styles.name} numberOfLines={2}>{salon.name}</Text>
-              <TouchableOpacity style={styles.share} onPress={shareSalon} accessibilityRole="button" accessibilityLabel="Share salon">
-                <Ionicons name="share-outline" size={18} color="#1E2C26" />
-              </TouchableOpacity>
-              <View style={styles.ratingPill}>
-                <Ionicons name="star" size={14} color="#C17A3A" />
-                <Text style={styles.ratingText}>
-                  {(reviewsMeta.rating ?? salon.rating)
-                    ? Number(reviewsMeta.rating ?? salon.rating).toFixed(1)
-                    : t('salon.reviewsNew')}
-                </Text>
+              <View style={styles.nameCol}>
+                <Text style={styles.name} numberOfLines={2}>{salon.name}</Text>
+                {salon.tagline ? <Text style={styles.tagline} numberOfLines={2}>{salon.tagline}</Text> : null}
+              </View>
+              <View style={styles.nameActions}>
+                <View style={styles.ratingPill}>
+                  <Ionicons name="star" size={13} color="#C17A3A" />
+                  <Text style={styles.ratingText}>
+                    {(reviewsMeta.rating ?? salon.rating)
+                      ? Number(reviewsMeta.rating ?? salon.rating).toFixed(1)
+                      : t('salon.reviewsNew')}
+                  </Text>
+                </View>
+                <TouchableOpacity style={styles.share} onPress={shareSalon} accessibilityRole="button" accessibilityLabel="Share salon" hitSlop={6}>
+                  <Ionicons name="share-outline" size={16} color="#5E5952" />
+                </TouchableOpacity>
               </View>
             </View>
-            {salon.tagline ? <Text style={styles.tagline}>{salon.tagline}</Text> : null}
             <View style={styles.facts}>
               <Text style={styles.serviceCount}>{t('salon.servicesCount', { n: salon.services?.length || 0 })}</Text>
               {salonCategories.map((category) => <Text key={category} style={styles.fact}>{category}</Text>)}
-            </View>
-
-            <View style={styles.langRow}>
-              <LanguageSwitcher />
             </View>
 
             <View style={styles.infoDivider} />
@@ -597,8 +596,8 @@ export default function SalonDetail() {
                 <View style={styles.locationRow}>
                   {salon.address ? (
                     <View style={styles.addressRow}>
-                      <Ionicons name="location-outline" size={17} color={colors.copper} />
-                      <Text style={styles.address}>{salon.address}</Text>
+                      <Ionicons name="location-outline" size={16} color={colors.copper} />
+                      <Text style={styles.address} numberOfLines={2}>{salon.address}</Text>
                     </View>
                   ) : null}
                   {mapUrl ? (
@@ -608,15 +607,158 @@ export default function SalonDetail() {
                       accessibilityRole="button"
                       accessibilityLabel={salon.name ? `Get directions to ${salon.name}` : 'Get directions'}
                     >
-                      <Ionicons name="navigate" size={16} color="#F7F1E8" />
-                      <Text style={styles.directionsText}>Directions</Text>
+                      <Ionicons name="navigate-outline" size={15} color="#5E5952" />
+                      <Text style={styles.directionsText}>Map</Text>
                     </TouchableOpacity>
                   ) : null}
                 </View>
               </>
             ) : null}
+            <View style={styles.langRow}>
+              <LanguageSwitcher />
+            </View>
           </View>
 
+          <Banner message={error} />
+          {!canBook ? (
+            <Text style={styles.bookingNotice}>{t('salon.bookingNeedsSignIn')}</Text>
+          ) : null}
+
+          {canBook ? (
+            <View style={styles.bookBlock}>
+              <Text style={styles.stepLabel}>{t('salon.stepVisit')}</Text>
+              <View style={styles.modeRow}>
+                <TouchableOpacity
+                  style={[styles.modeChip, effectiveMode === 'queue' && styles.modeChipOn, !acceptJoins && styles.disabled]}
+                  disabled={!acceptJoins}
+                  onPress={() => setVisitMode('queue')}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: effectiveMode === 'queue', disabled: !acceptJoins }}
+                  accessibilityLabel={`${t('salon.stepVisit')}: ${t('salon.joinQueue')}`}
+                >
+                  <Ionicons name="people-outline" size={15} color={effectiveMode === 'queue' ? '#1E2C26' : '#8A837A'} />
+                  <Text style={[styles.modeChipText, effectiveMode === 'queue' && styles.modeChipTextOn]}>{t('salon.joinQueue')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.modeChip, effectiveMode === 'later' && styles.modeChipOn]}
+                  onPress={() => setVisitMode('later')}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: effectiveMode === 'later' }}
+                  accessibilityLabel={`${t('salon.stepVisit')}: ${t('salon.bookLater')}`}
+                >
+                  <Ionicons name="calendar-outline" size={15} color={effectiveMode === 'later' ? '#1E2C26' : '#8A837A'} />
+                  <Text style={[styles.modeChipText, effectiveMode === 'later' && styles.modeChipTextOn]}>{t('salon.bookLater')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : null}
+
+          <View onLayout={(event) => { servicesY.current = event.nativeEvent.layout.y; }}>
+            <Text style={styles.heading}>{t('salon.selectService')}</Text>
+            {(salon.services || []).map((service: any) => {
+              const on = selectedService?.id === service.id;
+              return (
+                <TouchableOpacity
+                  key={service.id}
+                  style={[styles.service, on && styles.serviceOn]}
+                  onPress={() => {
+                    setSelectedService(service);
+                    setSelectedSlot(null);
+                    if (effectiveMode === 'later') {
+                      setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(servicesY.current + timeY.current - 12, 0), animated: true }), 60);
+                    }
+                  }}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${service.name}, ${service.duration_min} minutes, ₹${service.price_inr}`}
+                >
+                  <View style={styles.serviceCopy}>
+                    <Text style={styles.serviceName} numberOfLines={1}>{service.name}</Text>
+                    <Text style={styles.meta}>{service.category} · {service.duration_min} min</Text>
+                  </View>
+                  <Text style={styles.price}>₹{service.price_inr}</Text>
+                  {on ? <Ionicons name="checkmark-circle" size={20} color="#1E2C26" /> : <View style={styles.serviceRadio} />}
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {effectiveMode === 'queue' ? (
+            <Text style={styles.prompt}>
+              {selectedService
+                ? t('salon.readyJoin', { name: selectedService.name })
+                : t('salon.chooseThenJoin')}
+            </Text>
+          ) : !selectedService ? <Text style={styles.prompt}>{t('salon.chooseServicePrompt')}</Text> : (
+            <View onLayout={(event) => { timeY.current = event.nativeEvent.layout.y; }}>
+          <Text style={[styles.heading, styles.dateHeading]}>{t('salon.pickDate')}</Text>
+          <Text style={styles.dateHint}>Swipe to see dates up to 30 days ahead</Text>
+          <View style={styles.dayScroll}>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={styles.dayContent}>
+              {days.map((day, index) => {
+                const parts = istDayParts(day.date);
+                const on = selectedDate === day.date;
+                const holiday = isClosedOn(week, day.date);
+                return (
+                  <TouchableOpacity
+                    key={day.date}
+                    style={[styles.dayCard, holiday && styles.holidayDayCard, on && styles.dayCardOn]}
+                    onPress={() => { setSelectedDate(day.date); setSelectedSlot(null); }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${parts.weekday}, ${parts.day} ${parts.month}${holiday ? ', weekly holiday' : ''}`}
+                  >
+                    <Text style={[styles.dayTop, on && styles.dayTextOn]}>{index === 0 ? 'Today' : parts.weekday}</Text>
+                    <Text style={[styles.dayBottom, on && styles.dayTextOn]}>{parts.day} {parts.month}</Text>
+                    {holiday ? <Text style={[styles.dayHoliday, on && styles.dayHolidayOn]}>Holiday</Text> : null}
+                  </TouchableOpacity>
+                );
+              })}
+            </ScrollView>
+          </View>
+          <Text style={styles.heading}>{t('salon.availableSlots')}</Text>
+
+          {closedDay ? (
+            <View style={styles.closedDayNotice} accessibilityRole="alert">
+              <View style={styles.closedDayIcon}>
+                <Ionicons name="calendar-clear-outline" size={19} color={colors.copper} />
+              </View>
+              <View style={styles.closedDayCopy}>
+                <Text style={styles.closedDayTitle}>Closed on this date</Text>
+                <Text style={styles.closedDayText}>No appointment times are available. Choose another day.</Text>
+              </View>
+            </View>
+          ) : null}
+          {!closedDay ? (['morning', 'afternoon', 'evening'] as const).map((period) => grouped[period].length > 0 && (
+            <View key={period}>
+              <Text style={styles.period}>{period.charAt(0).toUpperCase() + period.slice(1)}</Text>
+              <View style={styles.grid}>
+                {grouped[period].map((slot) => {
+                  const disabled = slot.state === 'full' || slot.state === 'past';
+                  const selected = selectedSlot?.start_at === slot.start_at;
+                  return (
+                    <View key={slot.start_at} style={styles.slotWrap}>
+                      <TouchableOpacity
+                        style={[styles.slot, disabled && styles.disabled, selected && styles.slotSelected]}
+                        disabled={disabled}
+                        onPress={() => setSelectedSlot(slot)}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected, disabled }}
+                        accessibilityLabel={`${slotClock(slot.start_at)}, ${slot.label}`}
+                      >
+                        <Text style={[styles.slotTime, selected && styles.slotTextOn]}>{slotClock(slot.start_at)}</Text>
+                        <Text style={[styles.slotLabel, selected && styles.slotTextOn]}>{slot.label}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          )) : null}
+          {!closedDay && slots.length > 0 && !slots.some((slot) => slot.state === 'available' || slot.state === 'few_left') ? (
+            <Text style={styles.meta}>No open times left this day. Pick another date.</Text>
+          ) : null}
+            </View>
+          )}
           <View style={styles.reviewsCard}>
             <View style={styles.reviewsHeader}>
               <View style={styles.reviewsTitleCol}>
@@ -740,141 +882,10 @@ export default function SalonDetail() {
             ) : null}
           </View>
 
-          <Banner message={error} />
-          {!canBook ? (
-            <Text style={styles.bookingNotice}>{t('salon.bookingNeedsSignIn')}</Text>
-          ) : null}
-
-          {canBook ? (
-            <View style={styles.modeRow}>
-              <TouchableOpacity
-                style={[styles.modeChip, effectiveMode === 'queue' && styles.modeChipOn, !acceptJoins && styles.disabled]}
-                disabled={!acceptJoins}
-                onPress={() => setVisitMode('queue')}
-                accessibilityRole="button"
-                accessibilityState={{ selected: effectiveMode === 'queue', disabled: !acceptJoins }}
-                accessibilityLabel={t('salon.joinQueue')}
-              >
-                <Text style={[styles.modeChipText, effectiveMode === 'queue' && styles.modeChipTextOn]}>{t('salon.joinQueue')}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.modeChip, effectiveMode === 'later' && styles.modeChipOn]}
-                onPress={() => setVisitMode('later')}
-                accessibilityRole="button"
-                accessibilityState={{ selected: effectiveMode === 'later' }}
-                accessibilityLabel={t('salon.bookLater')}
-              >
-                <Text style={[styles.modeChipText, effectiveMode === 'later' && styles.modeChipTextOn]}>{t('salon.bookLater')}</Text>
-              </TouchableOpacity>
-            </View>
-          ) : null}
-
-          <Text style={styles.heading}>{t('salon.selectService')}</Text>
-          {(salon.services || []).map((service: any) => {
-            const on = selectedService?.id === service.id;
-            return (
-              <TouchableOpacity
-                key={service.id}
-                style={[styles.service, on && styles.serviceOn]}
-                onPress={() => {
-                  setSelectedService(service);
-                  setSelectedSlot(null);
-                  setTimeout(() => scrollRef.current?.scrollTo({ y: Math.max(220 + timeY.current - 12, 0), animated: true }), 60);
-                }}
-                accessibilityRole="button"
-                accessibilityState={{ selected: on }}
-                accessibilityLabel={`${service.name}, ${service.duration_min} minutes, ₹${service.price_inr}`}
-              >
-                <View style={styles.serviceCopy}>
-                  <Text style={styles.serviceName} numberOfLines={1}>{service.name}</Text>
-                  <Text style={styles.meta}>{service.category} · {service.duration_min} min</Text>
-                </View>
-                <Text style={styles.price}>₹{service.price_inr}</Text>
-                {on ? <Ionicons name="checkmark-circle" size={22} color="#1E2C26" /> : null}
-              </TouchableOpacity>
-            );
-          })}
-
-          {effectiveMode === 'queue' ? (
-            <Text style={styles.prompt}>
-              {selectedService
-                ? t('salon.readyJoin', { name: selectedService.name })
-                : t('salon.chooseThenJoin')}
-            </Text>
-          ) : !selectedService ? <Text style={styles.prompt}>Choose a service to see open times.</Text> : (
-            <View onLayout={(event) => { timeY.current = event.nativeEvent.layout.y; }}>
-          <Text style={[styles.heading, styles.dateHeading]}>{t('salon.pickDate')}</Text>
-          <Text style={styles.dateHint}>Swipe to see dates up to 30 days ahead</Text>
-          <View style={styles.dayScroll}>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} nestedScrollEnabled contentContainerStyle={styles.dayContent}>
-              {days.map((day, index) => {
-                const parts = istDayParts(day.date);
-                const on = selectedDate === day.date;
-                const holiday = isClosedOn(week, day.date);
-                return (
-                  <TouchableOpacity
-                    key={day.date}
-                    style={[styles.dayCard, holiday && styles.holidayDayCard, on && styles.dayCardOn]}
-                    onPress={() => { setSelectedDate(day.date); setSelectedSlot(null); }}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${parts.weekday}, ${parts.day} ${parts.month}${holiday ? ', weekly holiday' : ''}`}
-                  >
-                    <Text style={[styles.dayTop, on && styles.dayTextOn]}>{index === 0 ? 'Today' : parts.weekday}</Text>
-                    <Text style={[styles.dayBottom, on && styles.dayTextOn]}>{parts.day} {parts.month}</Text>
-                    {holiday ? <Text style={[styles.dayHoliday, on && styles.dayHolidayOn]}>Holiday</Text> : null}
-                  </TouchableOpacity>
-                );
-              })}
-            </ScrollView>
-          </View>
-          <Text style={styles.heading}>{t('salon.availableSlots')}</Text>
-
-          {closedDay ? (
-            <View style={styles.closedDayNotice} accessibilityRole="alert">
-              <View style={styles.closedDayIcon}>
-                <Ionicons name="calendar-clear-outline" size={19} color={colors.copper} />
-              </View>
-              <View style={styles.closedDayCopy}>
-                <Text style={styles.closedDayTitle}>Closed on this date</Text>
-                <Text style={styles.closedDayText}>No appointment times are available. Choose another day.</Text>
-              </View>
-            </View>
-          ) : null}
-          {!closedDay ? (['morning', 'afternoon', 'evening'] as const).map((period) => grouped[period].length > 0 && (
-            <View key={period}>
-              <Text style={styles.period}>{period.charAt(0).toUpperCase() + period.slice(1)}</Text>
-              <View style={styles.grid}>
-                {grouped[period].map((slot) => {
-                  const disabled = slot.state === 'full' || slot.state === 'past';
-                  const selected = selectedSlot?.start_at === slot.start_at;
-                  return (
-                    <View key={slot.start_at} style={styles.slotWrap}>
-                      <TouchableOpacity
-                        style={[styles.slot, disabled && styles.disabled, selected && styles.slotSelected]}
-                        disabled={disabled}
-                        onPress={() => setSelectedSlot(slot)}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected, disabled }}
-                        accessibilityLabel={`${slotClock(slot.start_at)}, ${slot.label}`}
-                      >
-                        <Text style={[styles.slotTime, selected && styles.slotTextOn]}>{slotClock(slot.start_at)}</Text>
-                        <Text style={[styles.slotLabel, selected && styles.slotTextOn]}>{slot.label}</Text>
-                      </TouchableOpacity>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          )) : null}
-          {!closedDay && slots.length > 0 && !slots.some((slot) => slot.state === 'available' || slot.state === 'few_left') ? (
-            <Text style={styles.meta}>No open times left this day. Pick another date.</Text>
-          ) : null}
-            </View>
-          )}
         </View>
       </ScrollView>
 
-      <View style={styles.bar}>
+      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
         <View style={styles.barCopy}>
           <Text style={styles.barTitle} numberOfLines={1}>{selectedService ? selectedService.name : t('salon.chooseService')}</Text>
           <Text style={styles.barSub} numberOfLines={1}>
@@ -883,41 +894,50 @@ export default function SalonDetail() {
               : (selectedSlot ? barWhen(selectedSlot.start_at) : selectedService ? t('salon.chooseTime') : t('salon.thenPickTime'))}
           </Text>
         </View>
-        {effectiveMode === 'queue' ? (
-          <TouchableOpacity
-            style={[styles.bookPill, (!selectedService || !acceptJoins) && styles.disabled]}
-            disabled={!selectedService || !acceptJoins}
-            onPress={openJoinSheet}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !selectedService || !acceptJoins }}
-            accessibilityLabel={selectedService ? `${t('salon.joinCta')} · ${selectedService.name}` : t('salon.joinCta')}
-          >
-            <Text style={styles.btnText}>{t('salon.joinCta')}</Text>
-          </TouchableOpacity>
-        ) : (
-          <TouchableOpacity
-            style={[styles.bookPill, (!(selectedService && selectedSlot) || !canBook) && styles.disabled]}
-            disabled={!(selectedService && selectedSlot) || !canBook}
-            onPress={openBookSheet}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !(selectedService && selectedSlot) || !canBook }}
-            accessibilityLabel={
-              !canBook
-                ? t('salon.comingSoon')
-                : selectedService && selectedSlot
-                  ? t('salon.bookPrice', { price: selectedService.price_inr })
-                  : t('salon.bookCta')
+        {(() => {
+          const queueReady = Boolean(selectedService && acceptJoins);
+          const bookReady = Boolean(selectedService && selectedSlot && canBook);
+          const needsService = !selectedService;
+          const needsTime = effectiveMode === 'later' && selectedService && !selectedSlot;
+          const ctaLabel = !canBook
+            ? t('salon.comingSoon')
+            : effectiveMode === 'queue'
+              ? (needsService ? t('salon.ctaChooseService') : (!acceptJoins ? t('salon.pausedBar') : t('salon.joinCta')))
+              : (needsService
+                ? t('salon.ctaChooseService')
+                : needsTime
+                  ? t('salon.ctaPickTime')
+                  : t('salon.bookPrice', { price: selectedService.price_inr }));
+          const canSubmit = effectiveMode === 'queue' ? queueReady : bookReady;
+          const onCta = () => {
+            if (!canBook) return;
+            if (needsService) {
+              scrollRef.current?.scrollTo({ y: Math.max(servicesY.current - 24, 0), animated: true });
+              return;
             }
-          >
-            <Text style={styles.btnText}>
-              {!canBook
-                ? t('salon.comingSoon')
-                : selectedService && selectedSlot
-                  ? t('salon.bookPrice', { price: selectedService.price_inr })
-                  : t('salon.bookCta')}
-            </Text>
-          </TouchableOpacity>
-        )}
+            if (effectiveMode === 'later' && needsTime) {
+              scrollRef.current?.scrollTo({ y: Math.max(servicesY.current + timeY.current - 12, 0), animated: true });
+              return;
+            }
+            if (effectiveMode === 'queue') openJoinSheet();
+            else openBookSheet();
+          };
+          const a11yLabel = canSubmit && selectedService
+            ? `${ctaLabel} · ${selectedService.name}`
+            : ctaLabel;
+          return (
+            <TouchableOpacity
+              style={[styles.bookPill, (!canSubmit && !needsService && !needsTime) && styles.disabled]}
+              disabled={!canBook || (effectiveMode === 'queue' && !acceptJoins && !needsService)}
+              onPress={onCta}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !canBook || (effectiveMode === 'queue' && !acceptJoins && !needsService) }}
+              accessibilityLabel={a11yLabel}
+            >
+              <Text style={styles.btnText}>{ctaLabel}</Text>
+            </TouchableOpacity>
+          );
+        })()}
       </View>
 
       <Modal visible={showSheet} transparent animationType="slide" presentationStyle="overFullScreen" statusBarTranslucent onRequestClose={() => { Keyboard.dismiss(); setShowSheet(false); }}>
@@ -1185,26 +1205,51 @@ export default function SalonDetail() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  photo: { width: '100%', height: 260, backgroundColor: '#D5E6D8' },
-  back: { position: 'absolute', top: 12, left: 12, backgroundColor: 'rgba(30,44,38,0.72)', borderRadius: 22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  heart: { position: 'absolute', top: 12, right: 12, backgroundColor: 'rgba(30,44,38,0.72)', borderRadius: 22, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  content: { paddingHorizontal: 20, paddingTop: 24, paddingBottom: 8, backgroundColor: '#FFFEFB', borderTopLeftRadius: 26, borderTopRightRadius: 26, marginTop: -22 },
-  salonInfoCard: { backgroundColor: '#F7F4EE', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 22, padding: 12 },
-  nameRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  name: { flex: 1, fontSize: 29, fontFamily: font.extrabold, color: '#1E2C26', lineHeight: 35, letterSpacing: -0.8 },
-  share: { width: 42, height: 42, borderRadius: 21, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center' },
-  ratingPill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F4E0C8', borderRadius: 16, paddingHorizontal: 10, minHeight: 36 },
-  ratingText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 14 },
+  photo: { width: '100%', height: 180, backgroundColor: '#D5E6D8' },
+  back: { position: 'absolute', top: 12, left: 12, backgroundColor: 'rgba(30,44,38,0.72)', borderRadius: 18, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  heart: { position: 'absolute', top: 12, right: 12, backgroundColor: 'rgba(30,44,38,0.72)', borderRadius: 18, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  content: { paddingHorizontal: 16, paddingTop: 16, paddingBottom: 12, backgroundColor: '#FFFEFB', borderTopLeftRadius: 22, borderTopRightRadius: 22, marginTop: -18 },
+  salonInfoCard: {
+    backgroundColor: '#FFFEFB',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+    borderRadius: 18,
+    padding: 12,
+  },
+  nameRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  nameCol: { flex: 1, minWidth: 0 },
+  name: { fontSize: 22, fontFamily: font.bold, color: '#1E2C26', lineHeight: 28, letterSpacing: -0.4 },
+  nameActions: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0, paddingTop: 2 },
+  share: {
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    backgroundColor: 'transparent',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ratingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    backgroundColor: '#F4E0C8',
+    borderRadius: 12,
+    paddingHorizontal: 8,
+    minHeight: 34,
+  },
+  ratingText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 13 },
   reviewsCard: {
     width: '100%',
     maxWidth: '100%',
     overflow: 'hidden',
-    marginTop: 14,
-    backgroundColor: '#F7F4EE',
-    borderRadius: 22,
-    borderWidth: 1,
+    marginTop: 20,
+    backgroundColor: '#FFFEFB',
+    borderRadius: 18,
+    borderWidth: StyleSheet.hairlineWidth,
     borderColor: '#E8E0D3',
-    padding: 14,
+    padding: 12,
     gap: 10,
   },
   reviewsHeader: {
@@ -1300,90 +1345,148 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   reviewsExpandText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
-  tagline: { color: '#5E5952', marginTop: 4, fontFamily: font.regular, fontSize: 14 },
-  bookingNotice: { color: '#5E5952', fontFamily: font.medium, lineHeight: 20, marginTop: 8 },
-  modeRow: { flexDirection: 'row', gap: 8, marginTop: 18 },
-  modeChip: { flex: 1, minHeight: 44, borderRadius: 16, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center', borderWidth: 1.5, borderColor: 'transparent' },
-  modeChipOn: { backgroundColor: '#D5E6D8', borderColor: '#1E2C26' },
-  modeChipText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 14 },
-  modeChipTextOn: { color: '#1E2C26' },
-  waitPill: { alignSelf: 'flex-start', marginTop: 8, marginLeft: 16, borderRadius: 12, borderWidth: 1, paddingHorizontal: 10, paddingVertical: 5 },
+  tagline: { color: '#5E5952', marginTop: 2, fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
+  bookingNotice: { color: '#5E5952', fontFamily: font.medium, lineHeight: 20, marginTop: 10 },
+  bookBlock: { marginTop: 16 },
+  stepLabel: { color: '#8A837A', fontFamily: font.semibold, fontSize: 12, marginBottom: 8 },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 2,
+    padding: 2,
+    borderRadius: 12,
+    backgroundColor: 'rgba(30, 44, 38, 0.06)',
+  },
+  modeChip: {
+    flex: 1,
+    minHeight: 40,
+    borderRadius: 10,
+    backgroundColor: 'transparent',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: 6,
+  },
+  modeChipOn: { backgroundColor: '#FFFEFB' },
+  modeChipText: { color: '#8A837A', fontFamily: font.medium, fontSize: 13 },
+  modeChipTextOn: { color: '#1E2C26', fontFamily: font.semibold },
+  waitPill: { alignSelf: 'flex-start', marginTop: 8, marginLeft: 16, borderRadius: 12, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 10, paddingVertical: 5 },
   waitPillText: { fontFamily: font.semibold, fontSize: 12 },
-  langRow: { marginTop: 12, alignItems: 'flex-start' },
-  infoDivider: { height: 1, backgroundColor: '#E8E0D3', marginVertical: 8 },
-  availabilityInfo: { marginTop: 10 },
+  langRow: { marginTop: 10, alignItems: 'flex-start' },
+  infoDivider: { height: StyleSheet.hairlineWidth, backgroundColor: '#E8E0D3', marginVertical: 10 },
+  availabilityInfo: { marginTop: 0 },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   statusDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: '#2F7D4A' },
   statusDotOff: { backgroundColor: '#8A837A' },
-  statusText: { flex: 1, color: '#1E2C26', fontFamily: font.medium, fontSize: 15, lineHeight: 20 },
+  statusText: { flex: 1, color: '#1E2C26', fontFamily: font.medium, fontSize: 14, lineHeight: 20 },
   hoursLine: { color: '#5E5952', fontFamily: font.regular, fontSize: 12, marginTop: 3, marginLeft: 16 },
   holidayLine: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, marginLeft: 16 },
   holidayText: { color: '#7A4A25', fontFamily: font.semibold, fontSize: 12 },
-  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 12 },
+  locationRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   addressRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'flex-start', gap: 6 },
   address: { flex: 1, color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 18 },
-  meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular },
-  directions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5, minHeight: 36, paddingHorizontal: 10, borderRadius: 12, backgroundColor: '#1E2C26' },
-  directionsText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 12 },
+  meta: { color: '#5E5952', marginTop: 2, fontFamily: font.regular, fontSize: 12 },
+  directions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    minHeight: 34,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: 'transparent',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+  },
+  directionsText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 12 },
   facts: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 8 },
-  serviceCount: { color: '#5E5952', fontFamily: font.semibold, fontSize: 12, paddingHorizontal: 3 },
-  fact: { backgroundColor: '#F3EADF', color: '#1E2C26', fontFamily: font.medium, fontSize: 12, borderRadius: 14, paddingHorizontal: 9, paddingVertical: 4, overflow: 'hidden' },
-  steps: { flexDirection: 'row', marginTop: 16, gap: 8 },
-  step: { flex: 1, minWidth: 0 },
-  stepDot: { height: 4, borderRadius: 2, backgroundColor: '#E4D8C8', marginBottom: 6 },
-  stepDotOn: { backgroundColor: '#1E2C26' },
-  stepLabel: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
-  stepLabelOn: { color: '#1E2C26', fontFamily: font.semibold },
-  price: { fontFamily: font.bold, color: colors.copper, fontSize: 16, marginLeft: 8 },
+  serviceCount: { color: '#8A837A', fontFamily: font.medium, fontSize: 12, paddingHorizontal: 2 },
+  fact: { color: '#5E5952', fontFamily: font.medium, fontSize: 12, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, overflow: 'hidden', backgroundColor: 'rgba(30,44,38,0.06)' },
+  price: { fontFamily: font.bold, color: colors.copper, fontSize: 15, marginLeft: 4 },
   googleBtn: { marginTop: 12, alignSelf: 'flex-start', borderWidth: 1.5, borderColor: '#1E2C26', borderRadius: 24, paddingVertical: 10, paddingHorizontal: 16 },
   googleText: { color: '#1E2C26', fontFamily: font.semibold },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   section: { fontSize: 18, fontFamily: font.bold, marginTop: 22, marginBottom: 8, color: '#1E2C26', letterSpacing: -0.2 },
-  heading: { fontSize: 23, fontFamily: font.extrabold, marginTop: 28, marginBottom: 14, color: '#1E2C26', letterSpacing: -0.5 },
+  heading: { fontSize: 16, fontFamily: font.bold, marginTop: 18, marginBottom: 10, color: '#1E2C26', letterSpacing: -0.2 },
   dateHeading: { marginBottom: 4 },
   dateHint: { color: '#777168', fontFamily: font.medium, fontSize: 12, marginBottom: 10 },
-  dayScroll: { width: '100%', maxWidth: '100%', overflow: 'hidden', height: 78 },
+  dayScroll: { width: '100%', maxWidth: '100%', overflow: 'hidden', height: 72 },
   dayContent: { paddingRight: 4 },
-  dayCard: { width: 74, height: 72, borderRadius: 20, backgroundColor: '#F3EADF', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
-  holidayDayCard: { backgroundColor: colors.copperWash, borderColor: '#D8A474', borderWidth: 1 },
+  dayCard: { width: 68, height: 66, borderRadius: 14, backgroundColor: 'rgba(30,44,38,0.06)', alignItems: 'center', justifyContent: 'center', marginRight: 8 },
+  holidayDayCard: { backgroundColor: colors.copperWash, borderColor: '#D8A474', borderWidth: StyleSheet.hairlineWidth },
   dayCardOn: { backgroundColor: '#1E2C26' },
-  dayTop: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 13, textAlign: 'center' },
-  dayBottom: { fontFamily: font.medium, color: '#5E5952', fontSize: 12, marginTop: 2, textAlign: 'center' },
+  dayTop: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 12, textAlign: 'center' },
+  dayBottom: { fontFamily: font.medium, color: '#5E5952', fontSize: 11, marginTop: 2, textAlign: 'center' },
   dayHoliday: { color: '#7A4A25', fontFamily: font.bold, fontSize: 10, marginTop: 1 },
   dayHolidayOn: { color: '#F4E0C8' },
   dayTextOn: { color: '#F7F1E8' },
-  closedDayNotice: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.copperWash, borderWidth: 1, borderColor: '#E8CDAE', borderRadius: 18, padding: 14, marginTop: 4 },
-  closedDayIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: '#FFFEFB', alignItems: 'center', justifyContent: 'center' },
+  closedDayNotice: { flexDirection: 'row', alignItems: 'center', gap: 12, backgroundColor: colors.copperWash, borderWidth: StyleSheet.hairlineWidth, borderColor: '#E8CDAE', borderRadius: 16, padding: 12, marginTop: 4 },
+  closedDayIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: '#FFFEFB', alignItems: 'center', justifyContent: 'center' },
   closedDayCopy: { flex: 1, minWidth: 0 },
   closedDayTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 14 },
   closedDayText: { color: '#5E5952', fontFamily: font.medium, fontSize: 12, lineHeight: 17, marginTop: 3 },
-  prompt: { color: '#5E5952', marginTop: 16, fontFamily: font.regular, lineHeight: 20 },
-  service: { backgroundColor: '#F7F4EE', paddingVertical: 18, paddingHorizontal: 16, borderRadius: 20, marginBottom: 12, borderWidth: 1.5, borderColor: 'transparent', flexDirection: 'row', alignItems: 'center', gap: 12 },
-  serviceOn: { backgroundColor: '#D5E6D8', borderColor: '#1E2C26' },
+  prompt: { color: '#5E5952', marginTop: 12, marginBottom: 4, fontFamily: font.regular, fontSize: 13, lineHeight: 19 },
+  service: {
+    backgroundColor: '#FFFEFB',
+    paddingVertical: 12,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    marginBottom: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  serviceOn: { backgroundColor: 'rgba(30, 44, 38, 0.08)', borderColor: '#1E2C26' },
   serviceCopy: { flex: 1, minWidth: 0 },
-  serviceName: { fontFamily: font.bold, color: '#1E2C26', fontSize: 16 },
+  serviceName: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 15 },
+  serviceRadio: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#C9C1B4',
+  },
   category: { color: '#5E5952', fontFamily: font.medium },
   chip: { backgroundColor: '#D5E6D8', paddingHorizontal: 14, height: 36, borderRadius: 18, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
   chipActive: { backgroundColor: '#1E2C26' },
   chipText: { color: '#1E2C26', fontFamily: font.medium },
   chipTextActive: { color: '#F7F1E8' },
-  period: { fontFamily: font.semibold, marginTop: 22, marginBottom: 10, color: '#5E5952', fontSize: 15 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -6 },
-  slotWrap: { width: '33.33%', padding: 6 },
-  slot: { backgroundColor: '#F3EADF', borderRadius: 18, minHeight: 72, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
+  period: { fontFamily: font.semibold, marginTop: 14, marginBottom: 8, color: '#8A837A', fontSize: 12 },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -4 },
+  slotWrap: { width: '33.33%', padding: 4 },
+  slot: { backgroundColor: 'rgba(30,44,38,0.06)', borderRadius: 14, minHeight: 64, paddingVertical: 10, alignItems: 'center', justifyContent: 'center' },
   slotSelected: { backgroundColor: '#1E2C26' },
-  slotTime: { fontFamily: font.bold, color: '#1E2C26', fontSize: 14 },
-  slotLabel: { fontSize: 12, color: '#5E5952', fontFamily: font.medium, marginTop: 2 },
+  slotTime: { fontFamily: font.bold, color: '#1E2C26', fontSize: 13 },
+  slotLabel: { fontSize: 11, color: '#5E5952', fontFamily: font.medium, marginTop: 2 },
   slotTextOn: { color: '#F7F1E8' },
   disabled: { opacity: 0.4 },
-  bar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 12, backgroundColor: '#FFFEFB', borderTopWidth: 1, borderColor: '#E8E0D3' },
+  bar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    backgroundColor: '#FFFEFB',
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+  },
   barCopy: { flex: 1, minWidth: 0 },
-  barTitle: { fontFamily: font.bold, color: '#1E2C26', fontSize: 16 },
-  barSub: { fontFamily: font.regular, color: '#5E5952', fontSize: 13, marginTop: 2 },
-  bookPill: { flexShrink: 0, backgroundColor: '#1E2C26', paddingHorizontal: 20, minHeight: 52, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  barTitle: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 15 },
+  barSub: { fontFamily: font.regular, color: '#5E5952', fontSize: 12, marginTop: 2 },
+  bookPill: {
+    flexShrink: 0,
+    backgroundColor: '#1E2C26',
+    paddingHorizontal: 16,
+    minHeight: 48,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    maxWidth: '48%',
+  },
   btn: { flexShrink: 0, backgroundColor: '#1E2C26', paddingHorizontal: 24, paddingVertical: 12, borderRadius: 18, alignItems: 'center' },
   sheetBtn: { alignSelf: 'stretch', marginTop: 8, minHeight: 52, borderRadius: 28, justifyContent: 'center' },
-  btnText: { color: '#F7F1E8', fontFamily: font.semibold },
+  btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
   sheetBg: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(0,0,0,0.4)' },
   sheetBackdrop: { flex: 1 },
   sheet: { backgroundColor: '#FFFEFB', borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 20, paddingTop: 18 },

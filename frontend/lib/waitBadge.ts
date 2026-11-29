@@ -77,7 +77,8 @@ export function joinWaitPill(wait?: WaitInfo | null): string {
   if (!wait) return t('wait.paused');
   if (wait.accept_joins) {
     const ahead = typeof wait.people_ahead === 'number' ? wait.people_ahead : 0;
-    return t('wait.joinLive', { ahead });
+    if (ahead > 0) return t('wait.joinLive', { ahead });
+    return t('wait.joinLiveReady');
   }
   if (wait.live_status === 'busy') return t('wait.busyLater');
   if (wait.live_status === 'closed') return t('wait.closedLater');
