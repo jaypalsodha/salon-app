@@ -44,16 +44,17 @@ export default function OwnerLogin() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <View style={styles.body}>
         <ScreenHeader
           padded={false}
+          compact
           kicker="SPALON · FOR SALONS"
           title="Welcome back"
           fallback="/?choose=1"
-          markSize={34}
+          markSize={28}
         />
-        <Text style={styles.lede}>Owners open the desk. Admins land on operations after sign-in.</Text>
+        <Text style={styles.lede}>Sign in to run your salon day.</Text>
         <Banner message={error} />
         <Text style={styles.field}>Email</Text>
         <TextInput style={styles.input} placeholder="you@salon.com" placeholderTextColor="#8A837A" value={email} onChangeText={setEmail} autoCapitalize="none" autoCorrect={false} keyboardType="email-address" accessibilityLabel="Email" />
@@ -104,18 +105,18 @@ export default function OwnerLogin() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  body: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 24, width: '100%', maxWidth: 520, alignSelf: 'center' },
-  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 8, marginBottom: 8, lineHeight: 20, fontSize: 15 },
-  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 8 },
-  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, paddingHorizontal: 16, minHeight: 54, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
-  passwordRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, minHeight: 54 },
-  passwordInput: { flex: 1, paddingHorizontal: 16, minHeight: 52, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  body: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 24, width: '100%', maxWidth: 520, alignSelf: 'center' },
+  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 6, marginBottom: 6, lineHeight: 19, fontSize: 14 },
+  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 6, fontSize: 14 },
+  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, paddingHorizontal: 14, minHeight: 48, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  passwordRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, minHeight: 48 },
+  passwordInput: { flex: 1, paddingHorizontal: 14, minHeight: 46, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
-  forgot: { alignSelf: 'flex-end', minHeight: 36, justifyContent: 'center', marginTop: 8 },
+  forgot: { alignSelf: 'flex-end', minHeight: 36, justifyContent: 'center', marginTop: 6 },
   forgotText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
-  btn: { backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 12 },
+  btn: { backgroundColor: '#1E2C26', borderRadius: 14, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 14 },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
-  footer: { textAlign: 'center', color: '#5E5952', fontFamily: font.regular, marginTop: 8 },
+  footer: { textAlign: 'center', color: '#5E5952', fontFamily: font.regular, marginTop: 14, fontSize: 14 },
   footerLink: { color: '#1E2C26', fontFamily: font.semibold },
   disabled: { opacity: 0.5 },
 });

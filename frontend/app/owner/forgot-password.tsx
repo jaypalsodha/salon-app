@@ -84,19 +84,20 @@ export default function OwnerForgotPassword() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.body}>
           <ScreenHeader
             padded={false}
+            compact
             kicker="SPALON · FOR SALONS"
             title="Forgot password"
             fallback="/owner/login"
-            markSize={34}
+            markSize={28}
           />
           <Text style={styles.lede}>
             {step === 'email'
-              ? 'We email a short code to reset your salon owner password. Real SMS/email delivery still uses the local stub until launch.'
+              ? 'We email a short code to reset your salon owner password.'
               : 'Enter the code and choose a new password.'}
           </Text>
           <Banner message={error} />
@@ -211,20 +212,20 @@ export default function OwnerForgotPassword() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  body: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 32, width: '100%', maxWidth: 520, alignSelf: 'center' },
-  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 8, marginBottom: 8, lineHeight: 20, fontSize: 15 },
-  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 8 },
-  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, paddingHorizontal: 16, minHeight: 54, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  body: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32, width: '100%', maxWidth: 520, alignSelf: 'center' },
+  lede: { color: '#5E5952', fontFamily: font.regular, marginTop: 6, marginBottom: 6, lineHeight: 19, fontSize: 14 },
+  field: { fontFamily: font.semibold, color: '#1E2C26', marginTop: 12, marginBottom: 6, fontSize: 14 },
+  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, paddingHorizontal: 14, minHeight: 48, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   emailReadonly: { color: '#1E2C26', fontFamily: font.medium, fontSize: 16, marginBottom: 4 },
   devHint: { color: '#746E65', fontFamily: font.regular, fontSize: 13, marginBottom: 4 },
-  passwordRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, minHeight: 54 },
-  passwordInput: { flex: 1, paddingHorizontal: 16, minHeight: 52, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  passwordRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, minHeight: 48 },
+  passwordInput: { flex: 1, paddingHorizontal: 14, minHeight: 46, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   eye: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
-  btn: { backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 18 },
-  btnFlex: { flex: 1, backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center' },
+  btn: { backgroundColor: '#1E2C26', borderRadius: 14, minHeight: 48, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
+  btnFlex: { flex: 1, backgroundColor: '#1E2C26', borderRadius: 14, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 16 },
-  actions: { flexDirection: 'row', gap: 10, marginTop: 18 },
-  secondary: { flex: 0.7, minHeight: 54, borderRadius: 18, borderWidth: 1, borderColor: '#E0D4C4', backgroundColor: '#FFFEFB', alignItems: 'center', justifyContent: 'center' },
+  actions: { flexDirection: 'row', gap: 10, marginTop: 16 },
+  secondary: { flex: 0.7, minHeight: 48, borderRadius: 14, borderWidth: 1, borderColor: '#D0C6B6', backgroundColor: '#FFFEFB', alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16 },
   resend: { alignSelf: 'center', marginTop: 14, minHeight: 40, justifyContent: 'center' },
   resendText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },

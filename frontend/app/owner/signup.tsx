@@ -163,17 +163,17 @@ export default function Signup() {
   };
 
   return (
-    <SafeAreaView style={styles.container}>
-      <ScreenHeader kicker="SPALON · FOR SALONS" title="List your salon" onBack={goBack} fallback="/owner/login" />
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScreenHeader compact kicker="SPALON · FOR SALONS" title="List your salon" onBack={goBack} fallback="/owner/login" markSize={28} />
       {!signupEnabled ? (
-        <View style={{ padding: 20, paddingTop: 24 }}>
+        <View style={{ padding: 16, paddingTop: 20 }}>
           <Banner message="Salon registration is currently invitation-only while we onboard pilot partners." />
           <TouchableOpacity onPress={() => router.replace('/owner/login')}>
             <Text style={styles.footer}>Back to salon sign in</Text>
           </TouchableOpacity>
         </View>
       ) : (
-      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 8, paddingBottom: 32 }}>
+      <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 8, paddingBottom: 32 }}>
         <Text style={styles.step}>Step {step + 1} of 3 · {['Your account', 'The salon', 'What you offer'][step]}</Text>
         <Banner message={error} />
 
@@ -290,36 +290,36 @@ export default function Signup() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  step: { color: '#9A5724', marginBottom: 12, fontFamily: font.bold, fontSize: 12, letterSpacing: 0.6 },
+  step: { color: '#9A5724', marginBottom: 10, fontFamily: font.bold, fontSize: 11, letterSpacing: 0.6 },
   label: { fontFamily: font.medium, color: '#5E5952', fontSize: 13, marginBottom: 6 },
-  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, paddingHorizontal: 15, paddingVertical: 14, marginBottom: 10, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
+  input: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10, fontFamily: font.regular, color: '#1E2C26', fontSize: 16 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   half: { flex: 1, minWidth: 120 },
-  card: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 20, padding: 14, marginBottom: 12 },
-  chip: { backgroundColor: '#D5E6D8', borderRadius: 18, paddingHorizontal: 13, paddingVertical: 9, marginBottom: 8 },
-  chipOn: { backgroundColor: '#1E2C26' },
-  chipText: { color: '#1E2C26', fontFamily: font.medium },
-  chipTextOn: { color: '#F7F1E8' },
+  card: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 16, padding: 12, marginBottom: 12 },
+  chip: { backgroundColor: 'rgba(30, 44, 38, 0.06)', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 7, marginBottom: 8 },
+  chipOn: { backgroundColor: 'rgba(30, 44, 38, 0.12)' },
+  chipText: { color: '#8A837A', fontFamily: font.medium, fontSize: 13 },
+  chipTextOn: { color: '#1E2C26', fontFamily: font.semibold },
   chairChips: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 },
   chairChip: {
-    minWidth: 48,
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderRadius: 14,
+    minWidth: 44,
+    minHeight: 40,
+    paddingHorizontal: 12,
+    borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#E8E0D3',
+    borderColor: '#D0C6B6',
     backgroundColor: '#FFFEFB',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  chairChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
-  chairChipText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16 },
-  chairChipTextOn: { color: '#F7F1E8' },
-  btn: { alignSelf: 'stretch', backgroundColor: '#1E2C26', borderRadius: 18, minHeight: 52, paddingVertical: 14, alignItems: 'center', justifyContent: 'center' },
+  chairChipOn: { backgroundColor: 'rgba(30, 44, 38, 0.1)', borderColor: '#D0C6B6' },
+  chairChipText: { color: '#8A837A', fontFamily: font.semibold, fontSize: 15 },
+  chairChipTextOn: { color: '#1E2C26', fontFamily: font.bold },
+  btn: { alignSelf: 'stretch', backgroundColor: '#1E2C26', borderRadius: 14, minHeight: 48, paddingVertical: 12, alignItems: 'center', justifyContent: 'center' },
   btnText: { color: '#F7F1E8', fontFamily: font.semibold },
-  secondary: { backgroundColor: '#D5E6D8', borderRadius: 18, padding: 13, alignItems: 'center', marginBottom: 8 },
+  secondary: { backgroundColor: 'rgba(30, 44, 38, 0.08)', borderRadius: 14, padding: 12, alignItems: 'center', marginBottom: 8 },
   secondaryText: { color: '#1E2C26', fontFamily: font.semibold },
-  hint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8 },
+  hint: { color: '#5E5952', fontFamily: font.regular, marginBottom: 8, fontSize: 13, lineHeight: 19 },
   actions: { marginTop: 8 },
   link: { color: '#1E2C26', fontFamily: font.semibold, marginVertical: 8 },
   footer: { color: '#1E2C26', textAlign: 'center', marginTop: 20, fontFamily: font.medium },
