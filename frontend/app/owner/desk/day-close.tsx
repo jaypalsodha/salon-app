@@ -25,7 +25,6 @@ import {
 import { buildMonthCsv, buildMonthPdfBytes, buildMonthPdfHtml, monthExportBasename } from '../../../lib/moneyExport';
 import { saveHtmlPdfExport, savePdfBytes, saveTextExport } from '../../../lib/saveExport';
 import { Banner } from '../../../components/Banner';
-import { ChipRow } from '../../../components/ChipRow';
 import { OwnerDateTimeField } from '../../../components/OwnerDateTimeField';
 import { ScreenHeader } from '../../../components/ScreenHeader';
 
@@ -289,9 +288,12 @@ export default function DayClose() {
     : (isThisMonth ? 'Taken this month' : `Taken · ${activeMonthLabel}`);
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        {...(Platform.OS === 'ios' ? { contentInset: { top: 0, left: 0, bottom: 0, right: 0 } } : null)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
         contentContainerStyle={styles.pageContent}
       >
@@ -305,23 +307,22 @@ export default function DayClose() {
           subtitle={salonName || undefined}
         />
 
-        <View style={styles.rangeRow}>
-          <ChipRow inset={false}>
-            {([
-              { id: 'day' as const, label: 'Day' },
-              { id: 'month' as const, label: 'Month' },
-            ]).map((chip) => (
-              <TouchableOpacity
-                key={chip.id}
-                style={[styles.rangeChip, range === chip.id && styles.rangeChipOn]}
-                onPress={() => selectRange(chip.id)}
-                accessibilityRole="button"
-                accessibilityState={{ selected: range === chip.id }}
-              >
-                <Text style={[styles.rangeChipText, range === chip.id && styles.rangeChipTextOn]}>{chip.label}</Text>
-              </TouchableOpacity>
-            ))}
-          </ChipRow>
+        <View style={styles.rangeSegment}>
+          {([
+            { id: 'day' as const, label: 'Day' },
+            { id: 'month' as const, label: 'Month' },
+          ]).map((chip) => (
+            <TouchableOpacity
+              key={chip.id}
+              style={[styles.rangeSegBtn, range === chip.id && styles.rangeSegOn]}
+              onPress={() => selectRange(chip.id)}
+              accessibilityRole="button"
+              accessibilityState={{ selected: range === chip.id }}
+              accessibilityLabel={chip.label === 'Day' ? 'Day totals' : 'Month totals'}
+            >
+              <Text style={[styles.rangeSegText, range === chip.id && styles.rangeSegTextOn]}>{chip.label}</Text>
+            </TouchableOpacity>
+          ))}
         </View>
 
         {isDay ? (
@@ -560,8 +561,10 @@ export default function DayClose() {
         ) : null}
 
         {!loading && isDay && bookings.length === 0 ? (
-          <View style={styles.empty}>
-            <Ionicons name="wallet-outline" size={40} color="#8A837A" />
+          <View style={styles.emptyWrap}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="wallet-outline" size={22} color="#8A837A" />
+            </View>
             <Text style={styles.emptyTitle}>No visits on this day</Text>
             <Text style={styles.emptyBody}>
               {isToday
@@ -572,7 +575,7 @@ export default function DayClose() {
         ) : null}
 
         {!loading && (isDay || moneyOnly) && bookings.length > 0 && list.length === 0 ? (
-          <View style={styles.empty}>
+          <View style={styles.emptyWrap}>
             <Text style={styles.emptyTitle}>
               {moneyOnly ? 'No unpaid visits' : isToday ? 'Nothing finished yet' : 'No finished visits'}
             </Text>
@@ -728,40 +731,47 @@ export default function DayClose() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, paddingBottom: 40 },
-  rangeRow: { marginTop: 14 },
-  rangeChip: { backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', paddingHorizontal: 14, height: 40, borderRadius: 20, marginRight: 8, alignItems: 'center', justifyContent: 'center' },
-  rangeChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
-  rangeChipText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
-  rangeChipTextOn: { color: '#F7F1E8' },
-  datePickerRow: { marginTop: 12, flexDirection: 'row', alignItems: 'center' },
-  exportRow: { marginTop: 12, flexDirection: 'row', gap: 8 },
+  pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 40 },
+  rangeSegment: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(30, 44, 38, 0.06)',
+    borderRadius: 12,
+    padding: 2,
+    marginTop: 10,
+    marginBottom: 2,
+  },
+  rangeSegBtn: { flex: 1, minHeight: 34, borderRadius: 10, alignItems: 'center', justifyContent: 'center' },
+  rangeSegOn: { backgroundColor: '#FFFEFB' },
+  rangeSegText: { color: '#8A837A', fontFamily: font.medium, fontSize: 13 },
+  rangeSegTextOn: { color: '#1E2C26', fontFamily: font.semibold },
+  datePickerRow: { marginTop: 10, flexDirection: 'row', alignItems: 'center' },
+  exportRow: { marginTop: 10, flexDirection: 'row', gap: 8 },
   exportBtn: {
     flex: 1,
-    minHeight: 46,
-    borderRadius: 14,
+    minHeight: 40,
+    borderRadius: 12,
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
-    borderColor: '#E8E0D3',
+    borderColor: '#D0C6B6',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
     paddingHorizontal: 12,
   },
   exportBtnPrimary: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
   exportBtnDisabled: { opacity: 0.55 },
-  exportBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
-  exportBtnTextOn: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
+  exportBtnText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
+  exportBtnTextOn: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 13 },
   monthBanner: {
     flex: 1,
     minWidth: 0,
-    minHeight: 44,
+    minHeight: 40,
     marginRight: 6,
-    borderRadius: 14,
+    borderRadius: 12,
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
-    borderColor: '#E8E0D3',
+    borderColor: '#D0C6B6',
     paddingHorizontal: 28,
     alignItems: 'center',
     justifyContent: 'center',
@@ -783,34 +793,34 @@ const styles = StyleSheet.create({
     bottom: 0,
     justifyContent: 'center',
   },
-  dayNav: { width: 40, height: 40, borderRadius: 12, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', alignItems: 'center', justifyContent: 'center', marginRight: 6 },
+  dayNav: { width: 36, height: 36, borderRadius: 11, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', alignItems: 'center', justifyContent: 'center', marginRight: 6 },
   dayNavDisabled: { opacity: 0.45 },
-  datePicker: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  todayButton: { minHeight: 40, justifyContent: 'center', paddingHorizontal: 10, marginLeft: 6, borderRadius: 12, backgroundColor: '#D5E6D8', flexShrink: 0 },
+  datePicker: { flex: 1, minWidth: 0, minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  todayButton: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, marginLeft: 6, borderRadius: 11, backgroundColor: 'rgba(30, 44, 38, 0.08)', flexShrink: 0 },
   todayButtonText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 13 },
-  poster: { marginTop: 16, backgroundColor: '#1E2C26', borderRadius: 28, padding: 22 },
-  posterLabel: { color: '#D5E6D8', fontFamily: font.bold, fontSize: 13, letterSpacing: 0.8 },
-  posterAmount: { marginTop: 8, color: '#F7F1E8', fontFamily: font.extrabold, fontSize: 44, letterSpacing: -1.2 },
-  posterSplit: { marginTop: 6, color: '#D5E6D8', fontFamily: font.medium, fontSize: 14 },
-  posterRow: { flexDirection: 'row', gap: 8, marginTop: 18 },
-  posterChip: { flex: 1, backgroundColor: 'rgba(247,241,232,0.1)', borderRadius: 14, paddingVertical: 12, paddingHorizontal: 10 },
-  posterChipValue: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 16 },
+  poster: { marginTop: 12, backgroundColor: '#1E2C26', borderRadius: 22, paddingVertical: 18, paddingHorizontal: 18 },
+  posterLabel: { color: '#D5E6D8', fontFamily: font.semibold, fontSize: 12, letterSpacing: 0.6 },
+  posterAmount: { marginTop: 6, color: '#F7F1E8', fontFamily: font.extrabold, fontSize: 36, letterSpacing: -1 },
+  posterSplit: { marginTop: 4, color: '#D5E6D8', fontFamily: font.medium, fontSize: 13 },
+  posterRow: { flexDirection: 'row', gap: 8, marginTop: 14 },
+  posterChip: { flex: 1, backgroundColor: 'rgba(247,241,232,0.1)', borderRadius: 12, paddingVertical: 10, paddingHorizontal: 8 },
+  posterChipValue: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
   posterChipLabel: { color: '#D5E6D8', fontFamily: font.medium, fontSize: 11, marginTop: 2 },
-  dueBtn: { marginTop: 16, minHeight: 48, borderRadius: 14, backgroundColor: '#F4E0C8', alignItems: 'center', justifyContent: 'center' },
-  dueBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
-  whoCard: { marginTop: 14, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 20, padding: 14 },
-  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 10 },
-  whoRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 10, borderTopWidth: 1, borderTopColor: '#F0E9DE' },
-  whoName: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
-  whoVisits: { color: '#746E65', fontFamily: font.medium, fontSize: 13 },
-  whoAmount: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
-  listBlock: { marginTop: 16 },
-  busyBlock: { marginTop: 18 },
+  dueBtn: { marginTop: 14, minHeight: 44, borderRadius: 12, backgroundColor: '#F4E0C8', alignItems: 'center', justifyContent: 'center' },
+  dueBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 14 },
+  whoCard: { marginTop: 12, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 16, padding: 12 },
+  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, marginBottom: 8 },
+  whoRow: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#E8E0D3' },
+  whoName: { flex: 1, minWidth: 0, color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
+  whoVisits: { color: '#746E65', fontFamily: font.medium, fontSize: 12 },
+  whoAmount: { color: '#1E2C26', fontFamily: font.bold, fontSize: 14 },
+  listBlock: { marginTop: 14 },
+  busyBlock: { marginTop: 14 },
   calCard: {
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
-    borderColor: '#E8E0D3',
-    borderRadius: 20,
+    borderColor: '#D0C6B6',
+    borderRadius: 16,
     padding: 8,
     width: '100%',
     maxWidth: '100%',
@@ -872,21 +882,43 @@ const styles = StyleSheet.create({
   },
   calPlaceholder: { fontSize: 10, color: 'transparent' },
   calDueDot: { position: 'absolute', top: 5, right: 4, width: 5, height: 5, borderRadius: 3, backgroundColor: '#C47A2C' },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, padding: 12, marginBottom: 8 },
-  dayRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#E8E0D3', borderRadius: 16, padding: 12, marginBottom: 8, width: '100%', maxWidth: '100%' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, padding: 11, marginBottom: 8 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#FFFEFB', borderWidth: 1, borderColor: '#D0C6B6', borderRadius: 14, padding: 11, marginBottom: 8, width: '100%', maxWidth: '100%' },
   rowTime: { width: 70, color: '#1E2C26', fontFamily: font.bold, fontSize: 13 },
   rowBody: { flex: 1, minWidth: 0 },
-  rowName: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 15 },
+  rowName: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   rowMeta: { color: '#746E65', fontFamily: font.regular, fontSize: 12, marginTop: 2 },
   rowAmount: { color: '#1E2C26', fontFamily: font.bold, fontSize: 13, flexShrink: 0 },
   rowAmountDue: { color: '#9A5724' },
-  collectBtn: { minWidth: 88, maxWidth: 110, minHeight: 44, borderRadius: 12, backgroundColor: '#F4E0C8', paddingHorizontal: 10, paddingVertical: 6, alignItems: 'center', justifyContent: 'center' },
+  collectBtn: { minWidth: 88, maxWidth: 110, minHeight: 40, borderRadius: 12, backgroundColor: '#F4E0C8', paddingHorizontal: 10, paddingVertical: 6, alignItems: 'center', justifyContent: 'center' },
   collectText: { color: '#704B14', fontFamily: font.bold, fontSize: 12 },
   collectAmount: { color: '#704B14', fontFamily: font.extrabold, fontSize: 13, marginTop: 1 },
-  empty: { marginTop: 28, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  emptyTight: { marginTop: 14, paddingHorizontal: 4 },
-  emptyTitle: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 16, textAlign: 'center' },
-  emptyBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 20, textAlign: 'center' },
+  emptyWrap: {
+    alignItems: 'center',
+    paddingTop: 18,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 16,
+    marginTop: 12,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    gap: 6,
+  },
+  emptyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyTight: { marginTop: 12, paddingHorizontal: 4 },
+  emptyTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 16, textAlign: 'center' },
+  emptyBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   sheetBg: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(30,44,38,0.35)' },
   sheetBackdrop: { flex: 1 },
   sheet: {
@@ -907,7 +939,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E6DDD0',
+    borderColor: '#D0C6B6',
     backgroundColor: '#FFFEFB',
     paddingHorizontal: 14,
     color: '#1E2C26',
@@ -916,11 +948,11 @@ const styles = StyleSheet.create({
     marginBottom: 12,
   },
   sheetCollectBtn: {
-    minHeight: 46,
-    borderRadius: 15,
+    minHeight: 44,
+    borderRadius: 14,
     backgroundColor: '#EFE2D0',
     borderWidth: 1,
-    borderColor: '#E0C9AE',
+    borderColor: '#D4B896',
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -928,7 +960,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
   },
   sheetCollectBtnText: { color: '#8A5A32', fontFamily: font.bold, fontSize: 15 },
-  sheetCancel: { marginTop: 8, minHeight: 48, alignItems: 'center', justifyContent: 'center' },
+  sheetCancel: { marginTop: 8, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   sheetCancelText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 15 },
   disabled: { opacity: 0.45 },
   keyboardBar: {
