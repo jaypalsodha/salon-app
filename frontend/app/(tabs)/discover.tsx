@@ -19,6 +19,16 @@ import { SalonMark } from '../../components/SalonMark';
 
 type DiscoverSort = 'near' | 'rated';
 
+const CATEGORY_CHIPS = [
+  { id: 'All', labelKey: 'discover.catAll' },
+  { id: 'Saved', labelKey: 'discover.catSaved' },
+  { id: 'Haircut', labelKey: 'discover.catHaircut' },
+  { id: 'Beard', labelKey: 'discover.catBeard' },
+  { id: 'Color', labelKey: 'discover.catColor' },
+  { id: 'Styling', labelKey: 'discover.catStyling' },
+  { id: 'Spa', labelKey: 'discover.catSpa' },
+] as const;
+
 export default function Discover() {
   const router = useRouter();
   const { t } = useLocale();
@@ -286,15 +296,19 @@ export default function Discover() {
         {error ? <View style={{ paddingHorizontal: 16 }}><Banner message={error} /></View> : null}
         {!loading && filtered.length > 0 ? (
           <View style={styles.sectionHeading}>
-            <Text style={styles.sectionTitle}>
-              {category === 'Saved'
-                ? t('discover.saved')
-                : sortMode === 'rated'
-                  ? t('discover.bestRated')
-                  : t('discover.aroundYou')}
-            </Text>
             <Text style={styles.sectionMeta}>
-              {filtered.length === 1 ? t('discover.placeOne') : t('discover.places', { n: filtered.length })}
+              {(() => {
+                const count = filtered.length === 1
+                  ? t('discover.placeOne')
+                  : t('discover.places', { n: filtered.length });
+                if (category === 'Saved') return `${t('discover.saved')} · ${count}`;
+                if (category !== 'All') {
+                  const chip = CATEGORY_CHIPS.find((c) => c.id === category);
+                  return `${chip ? t(chip.labelKey) : category} · ${count}`;
+                }
+                if (sortMode === 'rated') return `${t('discover.bestRated')} · ${count}`;
+                return count;
+              })()}
             </Text>
           </View>
         ) : null}
@@ -377,9 +391,10 @@ export default function Discover() {
                   onPress={() => router.push(`/salon/${s.id}`)}
                   accessibilityRole="button"
                   accessibilityLabel={`${t('discover.explore')} ${s.name}`}
+                  hitSlop={6}
                 >
                   <Text style={styles.exploreText}>{t('discover.explore')}</Text>
-                  <Ionicons name="arrow-forward" size={15} color="#F7F1E8" />
+                  <Ionicons name="chevron-forward" size={14} color="#5E5952" />
                 </TouchableOpacity>
               </View>
             </View>
@@ -448,15 +463,15 @@ export default function Discover() {
           </View>
           <View style={styles.filters}>
             <ChipRow dense>
-              {['All', 'Saved', 'Haircut', 'Beard', 'Color', 'Styling', 'Spa'].map((c) => (
+              {CATEGORY_CHIPS.map((c) => (
                 <TouchableOpacity
-                  key={c}
-                  onPress={() => setCategory(c)}
-                  style={[styles.chip, category === c && styles.chipActive]}
+                  key={c.id}
+                  onPress={() => setCategory(c.id)}
+                  style={[styles.chip, category === c.id && styles.chipActive]}
                   accessibilityRole="button"
-                  accessibilityState={{ selected: category === c }}
+                  accessibilityState={{ selected: category === c.id }}
                 >
-                  <Text style={category === c ? styles.chipTextActive : styles.chipText}>{c}</Text>
+                  <Text style={category === c.id ? styles.chipTextActive : styles.chipText}>{t(c.labelKey)}</Text>
                 </TouchableOpacity>
               ))}
               <View style={styles.chipDivider} accessible={false} />
@@ -575,8 +590,13 @@ const styles = StyleSheet.create({
   emptyDescription: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 21, marginTop: 7, textAlign: 'center' },
   emptyButton: { backgroundColor: '#1E2C26', borderRadius: 16, minHeight: 46, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginTop: 18 },
   emptyButtonText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 14 },
-  sectionHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginHorizontal: 16, marginTop: 6, marginBottom: 6 },
-  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 19, letterSpacing: -0.3 },
+  sectionHeading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 16,
+    marginTop: 4,
+    marginBottom: 4,
+  },
   sectionMeta: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
   chip: {
     backgroundColor: 'transparent',
@@ -591,26 +611,50 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: 'rgba(30, 44, 38, 0.1)' },
   chipText: { color: '#8A837A', fontFamily: font.medium, fontSize: 12 },
   chipTextActive: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 12 },
-  card: { backgroundColor: '#FFFEFB', marginHorizontal: 16, marginBottom: 10, borderRadius: 21, overflow: 'hidden', borderWidth: 1, borderColor: '#E8E0D3', shadowColor: '#33291F', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 1 },
-  photo: { width: '100%', height: 132, backgroundColor: '#D5E6D8' },
-  float: { position: 'absolute', left: 10, bottom: 10, backgroundColor: '#F7F1E8', borderRadius: 14, paddingHorizontal: 9, paddingVertical: 6 },
+  card: {
+    backgroundColor: '#FFFEFB',
+    marginHorizontal: 16,
+    marginBottom: 8,
+    borderRadius: 18,
+    overflow: 'hidden',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: '#E8E0D3',
+  },
+  photo: { width: '100%', height: 100, backgroundColor: '#D5E6D8' },
+  float: { position: 'absolute', left: 10, bottom: 10, backgroundColor: '#F7F1E8', borderRadius: 12, paddingHorizontal: 8, paddingVertical: 5 },
   floatClosed: { backgroundColor: '#1E2C26' },
   floatText: { fontFamily: font.semibold, color: '#1E2C26', fontSize: 11 },
   floatTextOn: { color: '#F7F1E8' },
-  photoHeart: { position: 'absolute', top: 10, right: 10, width: 36, height: 36, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
-  body: { paddingHorizontal: 13, paddingTop: 10, paddingBottom: 12 },
+  photoHeart: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255,255,255,0.94)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  body: { paddingHorizontal: 12, paddingTop: 8, paddingBottom: 10 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  name: { fontSize: 17, fontFamily: font.bold, color: '#1E2C26', letterSpacing: -0.2 },
-  rating: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: '#F4E0C8', borderRadius: 11, paddingHorizontal: 7, paddingVertical: 4 },
-  ratingText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 12 },
-  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 4, minWidth: 0 },
-  specialties: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 6 },
+  name: { fontSize: 16, fontFamily: font.bold, color: '#1E2C26', letterSpacing: -0.2 },
+  rating: { flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: '#F4E0C8', borderRadius: 10, paddingHorizontal: 6, paddingVertical: 3 },
+  ratingText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 11 },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3, minWidth: 0 },
+  specialties: { flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4 },
   specialtyText: { flex: 1, color: '#9A5724', fontFamily: font.medium, fontSize: 12 },
   meta: { flexShrink: 1, color: '#5E5952', fontFamily: font.regular, fontSize: 12 },
   metaDot: { color: '#8A837A', marginHorizontal: 1, fontSize: 12 },
-  priceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 },
+  priceRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 6 },
   priceHint: { fontFamily: font.medium, color: '#8A837A', fontSize: 10 },
-  price: { fontFamily: font.bold, color: colors.copper, fontSize: 15, marginTop: 1 },
-  exploreButton: { backgroundColor: '#1E2C26', borderRadius: 14, minHeight: 38, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  exploreText: { color: '#F7F1E8', fontFamily: font.semibold, fontSize: 12 },
+  price: { fontFamily: font.bold, color: colors.copper, fontSize: 14, marginTop: 1 },
+  exploreButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 6,
+    paddingLeft: 8,
+  },
+  exploreText: { color: '#5E5952', fontFamily: font.semibold, fontSize: 13 },
 });
