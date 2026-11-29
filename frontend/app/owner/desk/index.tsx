@@ -594,9 +594,12 @@ export default function OwnerDeskToday() {
   );
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustContentInsets={false}
+        {...(Platform.OS === 'ios' ? { contentInset: { top: 0, left: 0, bottom: 0, right: 0 } } : null)}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
         contentContainerStyle={styles.pageContent}
       >
@@ -636,7 +639,7 @@ export default function OwnerDeskToday() {
         ) : null}
 
         {salon?.id ? (
-          <View style={styles.statusRow}>
+          <View style={styles.statusSegment}>
             {([
               { id: 'open' as const, label: t('owner.open'), a11y: t('owner.setOpen') },
               { id: 'busy' as const, label: t('owner.busy'), a11y: t('owner.setBusy') },
@@ -646,14 +649,28 @@ export default function OwnerDeskToday() {
               return (
                 <TouchableOpacity
                   key={item.id}
-                  style={[styles.statusChip, on && styles.statusChipOn, item.id === 'busy' && on && styles.statusBusy, item.id === 'closed' && on && styles.statusClosed]}
+                  style={[
+                    styles.statusSegBtn,
+                    on && styles.statusSegOn,
+                    item.id === 'busy' && on && styles.statusSegBusy,
+                    item.id === 'closed' && on && styles.statusSegClosed,
+                  ]}
                   onPress={() => setStatus(item.id)}
                   disabled={Boolean(busyId)}
                   accessibilityRole="button"
                   accessibilityState={{ selected: on }}
                   accessibilityLabel={item.a11y}
                 >
-                  <Text style={[styles.statusChipText, on && styles.statusChipTextOn]}>{item.label}</Text>
+                  <Text
+                    style={[
+                      styles.statusSegText,
+                      on && styles.statusSegTextOn,
+                      item.id === 'busy' && on && styles.statusSegTextBusy,
+                      item.id === 'closed' && on && styles.statusSegTextClosed,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
                 </TouchableOpacity>
               );
             })}
@@ -663,8 +680,10 @@ export default function OwnerDeskToday() {
         {loading ? <ActivityIndicator color="#1E2C26" style={{ marginTop: 28 }} /> : null}
 
         {!loading && salon?.id && entries.length === 0 && needsPay.length === 0 ? (
-          <View style={styles.emptyHero}>
-            <Ionicons name="cut-outline" size={42} color="#8A837A" />
+          <View style={styles.emptyWrap}>
+            <View style={styles.emptyIcon}>
+              <Ionicons name="cut-outline" size={22} color="#8A837A" />
+            </View>
             <Text style={styles.emptyHeroTitle}>No one waiting</Text>
             <Text style={styles.emptyHeroBody}>
               {liveStatus === 'closed'
@@ -1689,7 +1708,7 @@ export default function OwnerDeskToday() {
 
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: '#F7F1E8' },
-  pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', padding: 16, paddingBottom: 110 },
+  pageContent: { width: '100%', maxWidth: 720, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 100 },
   headerRight: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   round: {
     width: 36,
@@ -1710,7 +1729,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFEFB',
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: '#E8E0D3',
+    borderColor: '#D0C6B6',
     paddingVertical: 6,
     shadowColor: '#1E2C26',
     shadowOpacity: 0.18,
@@ -1722,45 +1741,74 @@ const styles = StyleSheet.create({
   profileMenuAction: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
   profileMenuText: { color: '#1E2C26', fontFamily: font.semibold, fontSize: 14 },
   profileMenuTextDanger: { color: '#9C4034', fontFamily: font.semibold, fontSize: 14 },
-  statusRow: { flexDirection: 'row', gap: 8, marginTop: 10, marginBottom: 8 },
-  statusChip: {
+  statusSegment: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(30, 44, 38, 0.06)',
+    borderRadius: 12,
+    padding: 2,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  statusSegBtn: {
     flex: 1,
-    minHeight: 48,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: '#E8E0D3',
-    backgroundColor: '#FFFEFB',
+    minHeight: 34,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  statusChipOn: { backgroundColor: '#1E2C26', borderColor: '#1E2C26' },
-  statusBusy: { backgroundColor: '#9A5724', borderColor: '#9A5724' },
-  statusClosed: { backgroundColor: '#5E5952', borderColor: '#5E5952' },
-  statusChipText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
-  statusChipTextOn: { color: '#F7F1E8' },
-  emptyHero: { marginTop: 28, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
-  emptyHeroTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 20 },
-  emptyHeroBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 14, lineHeight: 20, textAlign: 'center' },
-  emptyHeroCta: { marginTop: 8, color: '#1E2C26', fontFamily: font.semibold },
-  card: {
+  statusSegOn: { backgroundColor: '#FFFEFB' },
+  statusSegBusy: { backgroundColor: '#F4E0C8' },
+  statusSegClosed: { backgroundColor: '#E8E4DE' },
+  statusSegText: { color: '#8A837A', fontFamily: font.medium, fontSize: 13 },
+  statusSegTextOn: { color: '#1E2C26', fontFamily: font.semibold },
+  statusSegTextBusy: { color: '#9A5724', fontFamily: font.semibold },
+  statusSegTextClosed: { color: '#5E5952', fontFamily: font.semibold },
+  emptyHero: { marginTop: 20, alignItems: 'center', gap: 8, paddingHorizontal: 12 },
+  emptyWrap: {
+    alignItems: 'center',
+    paddingTop: 18,
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    backgroundColor: '#F7F4EE',
+    borderRadius: 18,
     marginTop: 10,
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    gap: 6,
+  },
+  emptyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
-    borderColor: '#E6DDD0',
-    borderRadius: 18,
-    paddingVertical: 12,
-    paddingHorizontal: 13,
-    gap: 4,
+    borderColor: '#D0C6B6',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 2,
+  },
+  emptyHeroTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17 },
+  emptyHeroBody: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  emptyHeroCta: { marginTop: 8, color: '#1E2C26', fontFamily: font.semibold },
+  card: {
+    marginTop: 8,
+    backgroundColor: '#FFFEFB',
+    borderWidth: 1,
+    borderColor: '#D0C6B6',
+    borderRadius: 16,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    gap: 3,
   },
   cardWaiting: { backgroundColor: '#FFFEFB' },
   cardActive: {
     borderColor: '#B7CFBC',
     backgroundColor: '#F0F6F1',
   },
-  cardNext: { borderColor: '#E2C4A0', borderWidth: 1.5, backgroundColor: '#F8F2E8' },
-  cardWarn: { borderColor: '#E2C4A0', backgroundColor: '#F8F1E7' },
-  cardPay: { backgroundColor: '#F6F0E6', borderColor: '#E2CDB3' },
-  cardNoShow: { backgroundColor: '#F8F2F1', borderColor: '#E6D4D0' },
+  cardNext: { borderColor: '#D4B896', borderWidth: 1.5, backgroundColor: '#F8F2E8' },
+  cardWarn: { borderColor: '#D4B896', backgroundColor: '#F8F1E7' },
+  cardPay: { backgroundColor: '#F6F0E6', borderColor: '#D4B896' },
+  cardNoShow: { backgroundColor: '#F8F2F1', borderColor: '#D9C8C4' },
   cardTop: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   cardLabelRow: { flexDirection: 'row', alignItems: 'center', gap: 7, flexShrink: 1 },
   queueBadge: {
@@ -1804,7 +1852,7 @@ const styles = StyleSheet.create({
   cardLabel: { color: '#8A837A', fontFamily: font.bold, fontSize: 11, letterSpacing: 0.8, flexShrink: 1 },
   cardLabelNext: { color: '#9A5724' },
   cardPrice: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 16 },
-  cardName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 20, letterSpacing: -0.3 },
+  cardName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 18, letterSpacing: -0.3 },
   cardRef: { color: '#8A837A', fontFamily: font.semibold, fontSize: 12, marginTop: 1 },
   cardService: { color: '#5E5952', fontFamily: font.medium, fontSize: 13, lineHeight: 18 },
   collectName: { color: '#1E2C26', fontFamily: font.extrabold, fontSize: 18, marginBottom: 2 },
@@ -1813,7 +1861,7 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E6DDD0',
+    borderColor: '#D0C6B6',
     backgroundColor: '#FFFEFB',
     paddingHorizontal: 14,
     color: '#1E2C26',
@@ -1825,7 +1873,7 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E6DDD0',
+    borderColor: '#D0C6B6',
     backgroundColor: '#FFFEFB',
     paddingHorizontal: 14,
     color: '#1E2C26',
@@ -1837,11 +1885,11 @@ const styles = StyleSheet.create({
   cardActions: { flexDirection: 'row', gap: 8, marginTop: 8, alignItems: 'stretch' },
   moreBtn: {
     minWidth: 72,
-    minHeight: 46,
+    minHeight: 44,
     paddingHorizontal: 12,
-    borderRadius: 15,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E6DDD0',
+    borderColor: '#D0C6B6',
     backgroundColor: '#FFFEFB',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1849,11 +1897,11 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   moreBtnIcon: {
-    width: 46,
-    minHeight: 46,
-    borderRadius: 15,
+    width: 44,
+    minHeight: 44,
+    borderRadius: 14,
     borderWidth: 1,
-    borderColor: '#E6DDD0',
+    borderColor: '#D0C6B6',
     backgroundColor: '#FFFEFB',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1898,8 +1946,8 @@ const styles = StyleSheet.create({
   primaryBtnText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
   startBtn: {
     flex: 1,
-    minHeight: 46,
-    borderRadius: 15,
+    minHeight: 44,
+    borderRadius: 14,
     backgroundColor: '#24332C',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1910,8 +1958,8 @@ const styles = StyleSheet.create({
   startBtnText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
   doneBtn: {
     flex: 1,
-    minHeight: 46,
-    borderRadius: 15,
+    minHeight: 44,
+    borderRadius: 14,
     backgroundColor: '#E3EFE6',
     borderWidth: 1,
     borderColor: '#BDD2C3',
@@ -1924,11 +1972,11 @@ const styles = StyleSheet.create({
   doneBtnText: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15 },
   collectBtn: {
     flex: 1,
-    minHeight: 46,
-    borderRadius: 15,
+    minHeight: 44,
+    borderRadius: 14,
     backgroundColor: '#EFE2D0',
     borderWidth: 1,
-    borderColor: '#E0C9AE',
+    borderColor: '#D4B896',
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -1939,11 +1987,11 @@ const styles = StyleSheet.create({
   collectBtnText: { color: '#8A5A32', fontFamily: font.bold, fontSize: 15 },
   secondaryBtn: {
     flex: 1,
-    minHeight: 46,
-    borderRadius: 15,
+    minHeight: 44,
+    borderRadius: 14,
     backgroundColor: '#FFFEFB',
     borderWidth: 1,
-    borderColor: '#E6DDD0',
+    borderColor: '#D0C6B6',
     alignItems: 'center',
     justifyContent: 'center',
     flexDirection: 'row',
@@ -2067,7 +2115,7 @@ const styles = StyleSheet.create({
   promptBox: { marginTop: 8, gap: 8 },
   promptText: { color: '#9A5724', fontFamily: font.semibold, fontSize: 15 },
   promptActions: { flexDirection: 'row', gap: 8 },
-  paySection: { marginTop: 18, gap: 4 },
+  paySection: { marginTop: 14, gap: 4 },
   sectionTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -2075,7 +2123,7 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 2,
   },
-  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 17, flexShrink: 1 },
+  sectionTitle: { color: '#1E2C26', fontFamily: font.bold, fontSize: 15, flexShrink: 1 },
   sectionHint: { color: '#5E5952', fontFamily: font.regular, fontSize: 13, marginBottom: 6 },
   sectionDismiss: {
     flexDirection: 'row',
@@ -2090,21 +2138,21 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 16,
     right: 16,
-    bottom: 16,
+    bottom: 12,
     alignItems: 'center',
   },
   fab: {
-    minHeight: 56,
-    minWidth: 180,
-    paddingHorizontal: 22,
-    borderRadius: 20,
+    minHeight: 48,
+    minWidth: 160,
+    paddingHorizontal: 18,
+    borderRadius: 16,
     backgroundColor: '#1E2C26',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: 6,
   },
-  fabText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 17 },
+  fabText: { color: '#F7F1E8', fontFamily: font.bold, fontSize: 15 },
   sheetBg: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(30,44,38,0.35)' },
   sheetBackdrop: { flex: 1 },
   sheet: {
